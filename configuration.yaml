@@ -1,11 +1,8 @@
 # Configure a default setup of Home Assistant (frontend, api, etc)
 default_config:
 
-# Input Booleans for manual toggles
-input_boolean:
-  taku_sleep_mode:
-    name: "Taku Sleep Mode"
-    icon: mdi:sleep
+# Input Booleans — manual toggles, one file per feature under input_boolean/
+input_boolean: !include_dir_merge_named input_boolean
 
 # Input Numbers — tracked machine settings, one file per feature under input_number/
 input_number: !include_dir_merge_named input_number

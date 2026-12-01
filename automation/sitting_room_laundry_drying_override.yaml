@@ -1,0 +1,66 @@
+id: sitting_room_laundry_drying_override
+alias: Sitting Room - Laundry Drying Override
+description: >-
+  Times the laundry override. Turning input_boolean.sitting_room_laundry_drying
+  on starts a restorable timer for input_number.sitting_room_laundry_drying_hours
+  (default 3h); when it finishes, or the toggle is turned off by hand, the
+  toggle goes off and "Downstairs Heating - Controller" returns the sitting
+  room to its schedule.
+triggers:
+- trigger: state
+  entity_id: input_boolean.sitting_room_laundry_drying
+  to: 'on'
+  id: start
+- trigger: state
+  entity_id: input_boolean.sitting_room_laundry_drying
+  to: 'off'
+  id: cancel
+- trigger: event
+  event_type: timer.finished
+  event_data:
+    entity_id: timer.sitting_room_laundry_drying
+  id: finished
+# Toggle left on with no timer running (e.g. timer lost): don't stay on forever.
+- trigger: homeassistant
+  event: start
+  id: startup
+actions:
+- choose:
+  - conditions:
+    - condition: trigger
+      id: start
+    sequence:
+    - action: timer.start
+      target:
+        entity_id: timer.sitting_room_laundry_drying
+      data:
+        duration: >-
+          {{ (states('input_number.sitting_room_laundry_drying_hours') | float(3) * 3600) | int }}
+  - conditions:
+    - condition: trigger
+      id: cancel
+    sequence:
+    - action: timer.cancel
+      target:
+        entity_id: timer.sitting_room_laundry_drying
+  - conditions:
+    - condition: trigger
+      id: finished
+    sequence:
+    - action: input_boolean.turn_off
+      target:
+        entity_id: input_boolean.sitting_room_laundry_drying
+  - conditions:
+    - condition: trigger
+      id: startup
+    - condition: state
+      entity_id: input_boolean.sitting_room_laundry_drying
+      state: 'on'
+    - condition: state
+      entity_id: timer.sitting_room_laundry_drying
+      state: idle
+    sequence:
+    - action: input_boolean.turn_off
+      target:
+        entity_id: input_boolean.sitting_room_laundry_drying
+mode: queued

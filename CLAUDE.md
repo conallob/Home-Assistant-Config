@@ -23,6 +23,7 @@ The `configuration.yaml` file serves as the entry point and uses `!include` and 
 ### Key Directories
 
 - `automation/` - Production automations stored as individual YAML files (one per automation)
+- `input_boolean/` - `input_boolean` helpers (manual toggles), one file per feature (`!include_dir_merge_named`)
 - `input_number/` - `input_number` helpers, one file per feature (`!include_dir_merge_named`)
 - `input_datetime/` - `input_datetime` helpers, one file per feature (`!include_dir_merge_named`)
 - `utility_meter/` - `utility_meter` definitions, one file per feature (`!include_dir_merge_named`); electricity meters are split by day/peak/night tariff, with cost sensors in `template/electricity_cost.yaml`
@@ -132,6 +133,13 @@ The configuration includes REST commands for managing server hardware via Redfis
 - Preheat lead time uses each room's warm-up rate as learned over the last 7 days by `template/upstairs_heating_<room>_learned_warmup_rate.yaml` (median of heating episodes, recorded from the controller's `upstairs_heating_room_call` events). The `input_number` warm-up rates are only the fallback until a room has 3 episodes.
 - The landing and bathroom deliberately never call for heat.
 - `automation/heating_nightly_reset.yaml` sets every climate entity labelled `heating` to 14C at 04:00. It is house-wide for now and is meant to become per-zone. Don't label the controller's TRVs `heating`.
+
+### Downstairs Heating
+
+`automation/downstairs_heating_controller.yaml` is the only writer for the Kitchen, Sitting Room and Family Room TRVs and the downstairs Nest (`climate.nest_02aa01ac331404h0`, in the hall; the zone/boiler call for downstairs). It works the same way as the upstairs controller (room sensors, hysteresis, TRV boost, Nest heat 22C when calling / idle 16C), but on fixed windows with no learned preheat. Tunables are in `input_number/`, `input_datetime/`, `input_boolean/` and `timer/` under `downstairs_heating_controller.yaml`.
+- Unless `switch.taku_holiday_mode` is on: school days (`binary_sensor.school_day`) kitchen 17C 07:00-09:00 and sitting room 19C 18:30-23:00; weekends/non-school days sitting room 19C 07:00-09:00 and 18:30-23:00; family room 19C while `binary_sensor.family_room_occupied` (Aqara FP2, debounced in `template/binary_sensor_family_room_occupied.yaml`) is on. Setback 16C otherwise.
+- `input_boolean.sitting_room_laundry_drying` keeps the sitting room radiator heating (up to 22C, regardless of schedule or holiday mode) for a few hours, timed by `automation/sitting_room_laundry_drying_override.yaml`.
+- The hall and landing TRVs stay in `automation/advanced_heating_control.yaml` and never call for heat. Don't add the controller's TRVs back there, and don't write their setpoints from other automations.
 
 ### Energy Monitoring and Solar Integration
 

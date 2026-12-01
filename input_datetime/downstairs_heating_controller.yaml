@@ -1,0 +1,33 @@
+# School days: kitchen in the morning, sitting room in the evening.
+# Weekends and non-school days (binary_sensor.school_day off): sitting room in
+# the morning and the evening. Outside these windows rooms are at setback.
+downstairs_heating_kitchen_morning_start:
+  name: "Downstairs Heating - Kitchen Morning From"
+  has_date: false
+  has_time: true
+  initial: "07:00:00"
+downstairs_heating_kitchen_morning_end:
+  name: "Downstairs Heating - Kitchen Morning Until"
+  has_date: false
+  has_time: true
+  initial: "09:00:00"
+downstairs_heating_sitting_room_morning_start:
+  name: "Downstairs Heating - Sitting Room Non-School Morning From"
+  has_date: false
+  has_time: true
+  initial: "07:00:00"
+downstairs_heating_sitting_room_morning_end:
+  name: "Downstairs Heating - Sitting Room Non-School Morning Until"
+  has_date: false
+  has_time: true
+  initial: "09:00:00"
+downstairs_heating_sitting_room_evening_start:
+  name: "Downstairs Heating - Sitting Room Evening From"
+  has_date: false
+  has_time: true
+  initial: "18:30:00"
+downstairs_heating_sitting_room_evening_end:
+  name: "Downstairs Heating - Sitting Room Evening Until"
+  has_date: false
+  has_time: true
+  initial: "23:00:00"

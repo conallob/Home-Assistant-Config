@@ -1,19 +1,17 @@
 id: '1712160574560'
 alias: "Advanced Heating Control"
 description: >-
-  Heating schedule for the downstairs TRVs and the landing. The Reuben,
-  Genevieve and Bedroom TRVs are owned by "Upstairs Heating - Controller"
-  (automation/upstairs_heating_controller.yaml) instead; don't add them back
-  here or the two will fight over their setpoints.
+  Heating schedule for the hall and landing TRVs only. The Reuben, Genevieve
+  and Bedroom TRVs are owned by "Upstairs Heating - Controller" and the
+  Kitchen, Sitting Room and Family Room TRVs by "Downstairs Heating -
+  Controller"; don't add them back here or the two will fight over their
+  setpoints.
 use_blueprint:
   path: panhans/heating_control.yaml
   input:
     input_trvs:
-    - climate.family_room_trv
     - climate.hall_trv
-    - climate.kitchen_trv
     - climate.landing_trv
-    - climate.sitting_room_trv
     input_temperature_minimum_static: 17
     input_temperature_comfort_static: 18
     input_scheduler_offset: 14

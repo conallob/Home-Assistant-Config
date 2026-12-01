@@ -38,6 +38,7 @@ variables:
   # Reload order matters: helpers and templates first, automations last
   # (they reference the others).
   reload_services:
+    input_boolean: input_boolean.reload
     input_select: input_select.reload
     input_number: input_number.reload
     input_datetime: input_datetime.reload
