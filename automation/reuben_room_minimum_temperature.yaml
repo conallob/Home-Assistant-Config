@@ -4,7 +4,9 @@ description: >
   Alert-only safety net for Reuben's room. The floor itself
   (input_number.reuben_room_floor_temp, default 18C, applied between
   input_datetime.reuben_room_floor_start and _end, default 20:00-08:00) is
-  enforced by "Upstairs Heating - Controller". If the room has had 45 minutes
+  enforced by "Upstairs Heating - Controller".
+  The alert reports the upstairs Nest's offset from Reuben's room sensor (the
+  Nest reads warmer), which is the usual reason the zone stops calling early. If the room has had 45 minutes
   of floor heating and is still below the floor, the heating isn't working
   (boiler, Nest, TRV or sensor fault), so tell a human. Outside the window the
   room may legitimately sit below the floor, so no alert.
@@ -58,8 +60,20 @@ actions:
       notification_id: reuben_room_cold
       title: Reuben's room is cold
       message: >
+        {% set nest = 'climate.nest_02aa01ac111507zc' %}
+        {% set room = states('sensor.atc_f299_temperature') | float(none) %}
+        {% set nest_t = state_attr(nest, 'current_temperature') | float(none) %}
         {{ states('sensor.atc_f299_temperature') }}C, still below
         {{ states('input_number.reuben_room_floor_temp') }}C after 45 minutes of
-        floor heating. Check the "Upstairs Heating - Controller" trace, the
-        upstairs Nest and climate.reuben_trv.
+        floor heating.
+        Nest: reads {{ nest_t if nest_t is not none else 'unknown' }}C,
+        set to {{ state_attr(nest, 'temperature') }}C ({{ states(nest) }},
+        {{ state_attr(nest, 'hvac_action') }}).
+        {% if room is not none and nest_t is not none %}
+        The Nest reads {{ '%+.1f' | format(nest_t - room) }}C against Reuben's
+        room sensor, so it stops calling for heat while the room is still
+        {{ '%.1f' | format(nest_t - room) }}C short of its setpoint. A call
+        setpoint is only reliable if it already includes that offset.
+        {% endif %}
+        Check the "Upstairs Heating - Controller" trace and climate.reuben_trv.
 mode: single
