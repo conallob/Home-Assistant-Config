@@ -1,0 +1,9 @@
+# Laundry override for "Downstairs Heating - Controller": while on, the sitting
+# room radiator keeps heating (up to
+# input_number.sitting_room_laundry_drying_max_temp) whatever the schedule or
+# holiday mode, so laundry on the radiator dries. Switched off again
+# automatically after input_number.sitting_room_laundry_drying_hours by
+# "Sitting Room - Laundry Drying Override".
+sitting_room_laundry_drying:
+  name: "Sitting Room - Laundry Drying"
+  icon: mdi:tshirt-crew

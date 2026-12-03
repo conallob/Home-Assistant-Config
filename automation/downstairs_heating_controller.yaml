@@ -1,0 +1,181 @@
+id: downstairs_heating_controller
+alias: Downstairs Heating - Controller
+description: >-
+  Owns the Kitchen, Sitting Room, Family Room and Hall TRVs and the downstairs Nest
+  (the zone valve / boiler call; it sits in the hall). Every 5 minutes it works
+  out each room's target, then compares it with the room's own sensor, not the
+  TRV's (which sits on the radiator and reads high).
+
+
+  Targets, unless holiday mode (switch.taku_holiday_mode) is on:
+  school days (binary_sensor.school_day) - kitchen 17C 07:00-09:00, sitting
+  room 19C 18:30-23:00; weekends and non-school days - sitting room 19C
+  07:00-09:00 and 18:30-23:00. Family room 19C whenever
+  binary_sensor.family_room_occupied (Aqara FP2, debounced) is on. Otherwise
+  every room is at setback (16C). All times and temperatures are helpers.
+  While input_boolean.sitting_room_laundry_drying is on, the sitting room
+  heats up to input_number.sitting_room_laundry_drying_max_temp (22C)
+  whatever the schedule or holiday mode, so its radiator stays hot for drying.
+
+
+  A room calls for heat below target - 0.3C and stops at target + 0.2C. While
+  calling, its TRV is boosted 3C above target so the valve stays open; when
+  not, the TRV is set to the target itself, so if Home Assistant stops the TRV
+  falls back to regulating near target on its own sensor. The Nest (gen2,
+  local via NoLongerEvil over MQTT) is set to heat at 22C while any room
+  calls, and otherwise idles at heat 16C (not off) as a failsafe floor for the
+  zone. Writes only happen when a value changes. The hall TRV is held at
+  setback and never calls for heat.
+triggers:
+- trigger: time_pattern
+  minutes: /5
+- trigger: homeassistant
+  event: start
+- trigger: state
+  entity_id:
+  - switch.taku_holiday_mode
+  - binary_sensor.school_day
+  - binary_sensor.family_room_occupied
+  - input_boolean.sitting_room_laundry_drying
+  - input_number.downstairs_heating_sitting_room_temp
+  - input_number.downstairs_heating_kitchen_temp
+  - input_number.downstairs_heating_family_room_temp
+  - input_number.downstairs_heating_setback_temp
+  - input_number.sitting_room_laundry_drying_max_temp
+  - input_datetime.downstairs_heating_kitchen_morning_start
+  - input_datetime.downstairs_heating_kitchen_morning_end
+  - input_datetime.downstairs_heating_sitting_room_morning_start
+  - input_datetime.downstairs_heating_sitting_room_morning_end
+  - input_datetime.downstairs_heating_sitting_room_evening_start
+  - input_datetime.downstairs_heating_sitting_room_evening_end
+variables:
+  nest: climate.nest_02aa01ac331404h0
+  nest_call_temp: 22
+  # On the Nest's own (hall) sensor, which reads a little above the hall
+  # sensor, so this only calls on its own if something has failed.
+  nest_idle_temp: 16
+  boost: 3
+  setback: "{{ states('input_number.downstairs_heating_setback_temp') | float(16) }}"
+  active: "{{ not is_state('switch.taku_holiday_mode', 'on') }}"
+  school: "{{ is_state('binary_sensor.school_day', 'on') }}"
+  laundry: "{{ is_state('input_boolean.sitting_room_laundry_drying', 'on') }}"
+  # Which schedule windows are open right now (each [start, end), helpers with
+  # defaults if a helper is unavailable).
+  windows: >-
+    {% set w = {
+      'kitchen_morning': ['input_datetime.downstairs_heating_kitchen_morning_start', 'input_datetime.downstairs_heating_kitchen_morning_end', '07:00:00', '09:00:00'],
+      'sitting_morning': ['input_datetime.downstairs_heating_sitting_room_morning_start', 'input_datetime.downstairs_heating_sitting_room_morning_end', '07:00:00', '09:00:00'],
+      'sitting_evening': ['input_datetime.downstairs_heating_sitting_room_evening_start', 'input_datetime.downstairs_heating_sitting_room_evening_end', '18:30:00', '23:00:00'],
+    } %}
+    {% set ns = namespace(out={}) %}
+    {% for k, v in w.items() %}
+      {% set s = today_at(states(v[0]) if has_value(v[0]) else v[2]) %}
+      {% set e = today_at(states(v[1]) if has_value(v[1]) else v[3]) %}
+      {% set open = (now() >= s or now() < e) if s > e else (s <= now() < e) %}
+      {% set ns.out = dict(ns.out, **{k: open}) %}
+    {% endfor %}
+    {{ ns.out }}
+  rooms:
+  - name: kitchen
+    sensor: sensor.kitchen_sensor_temperature
+    trv: climate.kitchen_trv
+    target: >-
+      {{ states('input_number.downstairs_heating_kitchen_temp') | float(17)
+         if active and school and windows.kitchen_morning else setback }}
+  - name: sitting_room
+    sensor: sensor.sitting_room_sensor_temperature
+    trv: climate.sitting_room_trv
+    target: >-
+      {% set t = states('input_number.downstairs_heating_sitting_room_temp') | float(19)
+         if active and (windows.sitting_evening or (not school and windows.sitting_morning))
+         else setback %}
+      {{ [t, states('input_number.sitting_room_laundry_drying_max_temp') | float(22)] | max
+         if laundry else t }}
+  - name: family_room
+    sensor: sensor.bathroom_old_bathroom_sensor_temperature
+    trv: climate.family_room_trv
+    target: >-
+      {{ states('input_number.downstairs_heating_family_room_temp') | float(19)
+         if active and is_state('binary_sensor.family_room_occupied', 'on') else setback }}
+  # Held at setback on its own TRV sensor; never calls for heat, so it only
+  # gets hot water while another downstairs room is calling.
+  - name: hall
+    sensor: sensor.hall_sensor_temperature
+    trv: climate.hall_trv
+    calls: false
+    target: "{{ setback }}"
+  plan: >-
+    {% set ns = namespace(out=[]) %}
+    {% for r in rooms %}
+      {% set target = r.target | float(setback) | round(1) %}
+      {% set cur = states(r.sensor) | float(none) %}
+      {% set boosting = state_attr(r.trv, 'temperature') | float(0) > target + 1 %}
+      {% if cur is none %}
+        {# Room sensor down: let the TRV regulate on its own sensor and follow its demand #}
+        {% set call = is_state_attr(r.trv, 'hvac_action', 'heating') %}
+        {% set sp = target %}
+      {% else %}
+        {% set call = (cur < target + 0.2) if boosting else (cur < target - 0.3) %}
+        {% set sp = target + boost if call else target %}
+      {% endif %}
+      {% if r.calls is defined and not r.calls %}
+        {# Never calls for heat: the TRV just holds the target on its own sensor #}
+        {% set call = false %}
+        {% set boosting = false %}
+        {% set sp = target %}
+      {% endif %}
+      {% set sp = [[((sp * 2) | round) / 2, 5] | max, 28] | min %}
+      {% set ns.out = ns.out + [{'room': r.name, 'trv': r.trv, 'temp': cur,
+                                 'target': target, 'setpoint': sp, 'call': call}] %}
+    {% endfor %}
+    {{ ns.out }}
+  zone_call: "{{ plan | selectattr('call') | list | count > 0 }}"
+actions:
+- repeat:
+    for_each: "{{ plan }}"
+    sequence:
+    - if:
+      - "{{ not is_state(repeat.item.trv, 'heat')
+            or state_attr(repeat.item.trv, 'temperature') | float(0) != repeat.item.setpoint }}"
+      then:
+      - action: climate.set_temperature
+        target:
+          entity_id: "{{ repeat.item.trv }}"
+        data:
+          hvac_mode: heat
+          temperature: "{{ repeat.item.setpoint }}"
+- if:
+  - "{{ zone_call }}"
+  then:
+  # Away/eco presets cap the setpoint, so force home while heating.
+  - if:
+    - "{{ state_attr(nest, 'preset_mode') != 'home' }}"
+    then:
+    - action: climate.set_preset_mode
+      target:
+        entity_id: "{{ nest }}"
+      data:
+        preset_mode: home
+  - if:
+    - "{{ not is_state(nest, 'heat')
+          or state_attr(nest, 'temperature') | float(0) != nest_call_temp }}"
+    then:
+    - action: climate.set_temperature
+      target:
+        entity_id: "{{ nest }}"
+      data:
+        hvac_mode: heat
+        temperature: "{{ nest_call_temp }}"
+  else:
+  - if:
+    - "{{ not is_state(nest, 'heat')
+          or state_attr(nest, 'temperature') | float(0) != nest_idle_temp }}"
+    then:
+    - action: climate.set_temperature
+      target:
+        entity_id: "{{ nest }}"
+      data:
+        hvac_mode: heat
+        temperature: "{{ nest_idle_temp }}"
+mode: single
+max_exceeded: silent

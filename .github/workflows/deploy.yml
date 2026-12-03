@@ -14,7 +14,7 @@ jobs:
       categories: ${{ steps.categories.outputs.categories }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -48,13 +48,14 @@ jobs:
               template/*) add template ;;
               rest/*) add rest ;;
               rest_command/*) add rest_command ;;
+              input_boolean/*) add input_boolean ;;
               input_select/*) add input_select ;;
               input_text/*) add input_text ;;
               input_number/*) add input_number ;;
               input_datetime/*) add input_datetime ;;
               timer/*) add timer ;;
               themes/*) add themes ;;
-              configuration.yaml|sensor/*|binary_sensor/*|groups.yaml|media_player.yaml|custom_components/*) add restart ;;
+              configuration.yaml|sensor/*|binary_sensor/*|shell_command/*|groups.yaml|media_player.yaml|custom_components/*) add restart ;;
             esac
           done <<< "$files"
           echo "categories=$(jq -nc '$ARGS.positional' --args "${cats[@]}")" >> "$GITHUB_OUTPUT"
@@ -86,7 +87,7 @@ jobs:
       (needs.esphome_check.result == 'success' || needs.esphome_check.result == 'skipped')
     steps:
       - name: Deploy to Home Assistant
-        uses: joelwmale/webhook-action@2.1.0
+        uses: joelwmale/webhook-action@v2.4.2
         with:
           url: ${{ secrets.HOME_ASSISTANT_WEBHOOK_URL }}
           # Sync the live checkout to exactly the commit this run validated

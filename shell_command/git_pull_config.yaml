@@ -1,13 +1,35 @@
 # Git pull integration (loaded via `shell_command: !include_dir_merge_named`).
 
-# Latest main - used when the webhook is called without a sha.
-git_pull_config: git config --global --add safe.directory /config && cd /config && git pull
+# Latest main - used when the webhook is called without a sha. Always checks
+# out main first, so it never follows some other branch the live checkout
+# might have been left on. Fast-forward only, so local divergence fails loudly
+# instead of being merged.
+git_pull_config: >-
+  git config --global --add safe.directory /config &&
+  cd /config &&
+  git fetch origin main &&
+  git checkout main &&
+  git merge --ff-only origin/main
+
+# Where the live checkout actually is: "<HEAD> <origin/main> <branch>". Used by
+# automation/git_pull_config.yaml to verify a sync really landed, and handy for
+# diagnosing the checkout without a shell. No template, so HA runs it in a shell.
+git_deploy_state: >-
+  cd /config &&
+  echo "$(git rev-parse HEAD) $(git rev-parse origin/main) $(git rev-parse --abbrev-ref HEAD)"
 
 # Sync to a specific commit. Fast-forward only, and only to a commit that is
 # already on origin/main, so an unmerged branch commit can never be deployed
 # and local divergence (e.g. the UI-prototyped automations.yaml) is never
 # discarded. This never resets or rolls back: asking for a commit older than
 # the current HEAD is a successful no-op.
+#
+# NOTE: this command contains a template, so Home Assistant's shell_command does
+# NOT run it through a shell: it renders it, shlex-splits it and exec()s it
+# directly (see homeassistant/components/shell_command/services.py). A bare
+# `a && b` chain therefore reaches `git config` as literal arguments and fails
+# with return code 129. The chain must be wrapped in an explicit `sh -c "..."`.
+# (git_pull_config above has no template, so HA does use a shell for it.)
 #
 # `sha` is validated as 40 lowercase hex characters here at render time (anything
 # else becomes the literal "invalid", which git rejects) AND earlier by
@@ -16,8 +38,9 @@ git_pull_config: git config --global --add safe.directory /config && cd /config 
 # the shell, and it must stay in the template itself so that any other caller
 # of this service is covered too.
 git_sync_config: >-
-  git config --global --add safe.directory /config &&
+  sh -c "git config --global --add safe.directory /config &&
   cd /config &&
   git fetch origin main &&
+  git checkout main &&
   git merge-base --is-ancestor '{{ sha if (sha | regex_match("^[0-9a-f]{40}$")) else "invalid" }}' origin/main &&
-  git merge --ff-only '{{ sha if (sha | regex_match("^[0-9a-f]{40}$")) else "invalid" }}'
+  git merge --ff-only '{{ sha if (sha | regex_match("^[0-9a-f]{40}$")) else "invalid" }}'"

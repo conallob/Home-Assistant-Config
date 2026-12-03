@@ -23,6 +23,7 @@ The `configuration.yaml` file serves as the entry point and uses `!include` and 
 ### Key Directories
 
 - `automation/` - Production automations stored as individual YAML files (one per automation)
+- `input_boolean/` - `input_boolean` helpers (manual toggles), one file per feature (`!include_dir_merge_named`)
 - `input_number/` - `input_number` helpers, one file per feature (`!include_dir_merge_named`)
 - `input_datetime/` - `input_datetime` helpers, one file per feature (`!include_dir_merge_named`)
 - `utility_meter/` - `utility_meter` definitions, one file per feature (`!include_dir_merge_named`); electricity meters are split by day/peak/night tariff, with cost sensors in `template/electricity_cost.yaml`
@@ -60,9 +61,11 @@ There are multiple ways to validate Home Assistant configuration:
 
 Changes merged to the `main` branch are automatically deployed:
 - A webhook syncs the live system when commits are merged to `main`. The deploy workflow POSTs `{"sha": "<commit>"}` and the live checkout fast-forwards to exactly that commit (it must already be on `origin/main`; it never resets or rolls back, so asking for an older commit is a no-op). A call with no `sha` falls back to a plain `git pull` of latest `main`; a `sha` that isn't a 40-character lowercase hex hash is refused. The webhook is reachable without authentication (the webhook id is the only secret), so the hash is validated both in `automation/git_pull_config.yaml` and in the `shell_command/git_pull_config.yaml` template before it reaches a shell.
+- After syncing, the deploy checks with `shell_command.git_deploy_state` that the live checkout is really on `main` at the target commit (both sync commands check out `main` first). If it isn't, it notifies the phone ("Config deploy did not land") and stops before reloading. GitHub can't see this: the webhook always answers 200, so a green deploy run only means the webhook was delivered.
+- `shell_command/` changes only load on a restart, and a deploy that changes them only sends a "restart needed" notification. Until HA restarts it keeps running the old commands from memory, even though the new files are on disk. From 21 Nov to 3 Dec 2026 that left the pre-`sh -c` `git_sync_config` in memory, so every deploy failed at the sync step and reloaded nothing. Restart promptly after any `shell_command/` change; if the sync commands themselves are broken, restart (and if needed sync `/config` to `main` by hand in the Terminal & SSH add-on).
 - Valid configuration changes take effect within seconds
 - The deploy workflow works out which config categories changed (automation, template, input_number, script, ...) and sends them in the same webhook body as the `sha`, e.g. `{"sha": "<commit>", "categories": ["automation"]}`. After syncing as described above, `Git Pull Configs from Github Actions` runs `homeassistant.check_config`, then reloads only those categories (a missing `categories` key means all; `[]` means sync only).
-- Changes that can't be hot-reloaded (`configuration.yaml`, `sensor/`, `binary_sensor/`, `groups.yaml`, `custom_components/`) send a "restart needed" notification to the phone instead.
+- Changes that can't be hot-reloaded (`configuration.yaml`, `sensor/`, `binary_sensor/`, `shell_command/`, `groups.yaml`, `custom_components/`) send a "restart needed" notification to the phone instead.
 - Each deploy step records itself in `input_select.deploy_status`; if a step fails, `Config Deploy Watchdog` notifies the phone with the step it stopped at. A new category needs adding to the `reload_services` map in `automation/git_pull_config.yaml`, to `input_select/deploy_status.yaml` and to the workflow's path mapping.
 - Manual targeted reload: `curl -X POST -H 'Content-Type: application/json' -d '{"categories": ["template"]}' "$HOME_ASSISTANT_WEBHOOK_URL"`
 
@@ -122,6 +125,28 @@ The configuration includes REST commands for managing server hardware via Redfis
 - Power control commands in `rest_command/megatron_redfish_*.yaml`
 - Uses BMC credentials stored in `secrets.yaml`
 - Fan control is currently disabled (`.yaml.disabled` extension)
+
+### Heating Overview
+
+The two zone controllers below (`automation/upstairs_heating_controller.yaml`, `automation/downstairs_heating_controller.yaml`) are the only heating automations for the TRVs and Nests. The older panhans "Advanced Heating Control" blueprint automation was removed so that generations of heating automation can't stomp on each other; don't add a second heating scheduler alongside them, extend the controllers instead.
+
+### Upstairs Heating
+
+`automation/upstairs_heating_controller.yaml` is the only writer for the Reuben, Genevieve, Bedroom and Landing TRVs and the upstairs Nest (`climate.nest_02aa01ac111507zc`, which is the zone/boiler call for all of upstairs). Both Nests are gen2 units no longer supported by Google: they run against NoLongerEvil locally and appear in HA as MQTT climate entities, so Google Home app settings and the Google Nest integration don't apply. Its tunables live in `input_number/upstairs_heating_controller.yaml` and `input_datetime/upstairs_heating_controller.yaml`.
+- Decisions use each room's own temperature sensor, not the TRV's (it sits on the radiator and reads high) or the Nest's (it reads ~1.5C above Reuben's room). The Nest is driven as a demand switch (heat at 22C when calling, idling at heat 16C as a failsafe floor otherwise), not as a thermostat.
+- Don't write those three TRVs' setpoints from other automations: two writers fight. Change the controller's targets instead.
+- `automation/reuben_room_minimum_temperature.yaml` only alerts; the floor itself is applied by the controller, only between `input_datetime.reuben_room_floor_start` and `_end` (20:00-08:00).
+- Preheat lead time uses each room's warm-up rate as learned over the last 7 days by `template/upstairs_heating_<room>_learned_warmup_rate.yaml` (median of heating episodes, recorded from the controller's `upstairs_heating_room_call` events). The `input_number` warm-up rates are only the fallback until a room has 3 episodes.
+- The landing (held at setback, `calls: false` in the controller's room list) and the bathroom (no TRV) deliberately never call for heat.
+- `automation/heating_nightly_reset.yaml` sets every climate entity labelled `heating` to 14C at 04:00. It is house-wide for now and is meant to become per-zone. Don't label the controller's TRVs `heating`.
+
+### Downstairs Heating
+
+`automation/downstairs_heating_controller.yaml` is the only writer for the Kitchen, Sitting Room, Family Room and Hall TRVs and the downstairs Nest (`climate.nest_02aa01ac331404h0`, in the hall; the zone/boiler call for downstairs). It works the same way as the upstairs controller (room sensors, hysteresis, TRV boost, Nest heat 22C when calling / idle 16C), but on fixed windows with no learned preheat. Tunables are in `input_number/`, `input_datetime/`, `input_boolean/` and `timer/` under `downstairs_heating_controller.yaml`.
+- Unless `switch.taku_holiday_mode` is on: school days (`binary_sensor.school_day`) kitchen 17C 07:00-09:00 and sitting room 19C 18:30-23:00; weekends/non-school days sitting room 19C 07:00-09:00 and 18:30-23:00; family room 19C while `binary_sensor.family_room_occupied` (Aqara FP2, debounced in `template/binary_sensor_family_room_occupied.yaml`) is on. Setback 16C otherwise.
+- `input_boolean.sitting_room_laundry_drying` keeps the sitting room radiator heating (up to 22C, regardless of schedule or holiday mode) for a few hours, timed by `automation/sitting_room_laundry_drying_override.yaml`.
+- The hall TRV is held at setback (`calls: false` in the controller's room list) and never calls for heat. Don't write the controller's TRVs' setpoints from other automations.
+- Every TRV now belongs to one of the two controllers, so none of them should carry the `heating` label used by `automation/heating_nightly_reset.yaml`.
 
 ### Energy Monitoring and Solar Integration
 
