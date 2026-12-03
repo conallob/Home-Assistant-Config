@@ -24,8 +24,8 @@ description: >-
   falls back to regulating near target on its own sensor. The Nest (gen2,
   local via NoLongerEvil over MQTT) is set to heat at 22C while any room
   calls, and otherwise idles at heat 16C (not off) as a failsafe floor for the
-  zone. Writes only happen when a value changes. The hall and landing TRVs stay
-  with "Advanced Heating Control" and never call for heat.
+  zone. Writes only happen when a value changes. The hall and landing TRVs are
+  not managed by any automation and never call for heat.
 triggers:
 - trigger: time_pattern
   minutes: /5
