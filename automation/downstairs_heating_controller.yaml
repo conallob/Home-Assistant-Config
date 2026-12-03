@@ -1,7 +1,7 @@
 id: downstairs_heating_controller
 alias: Downstairs Heating - Controller
 description: >-
-  Owns the Kitchen, Sitting Room and Family Room TRVs and the downstairs Nest
+  Owns the Kitchen, Sitting Room, Family Room and Hall TRVs and the downstairs Nest
   (the zone valve / boiler call; it sits in the hall). Every 5 minutes it works
   out each room's target, then compares it with the room's own sensor, not the
   TRV's (which sits on the radiator and reads high).
@@ -24,8 +24,8 @@ description: >-
   falls back to regulating near target on its own sensor. The Nest (gen2,
   local via NoLongerEvil over MQTT) is set to heat at 22C while any room
   calls, and otherwise idles at heat 16C (not off) as a failsafe floor for the
-  zone. Writes only happen when a value changes. The hall and landing TRVs stay
-  with "Advanced Heating Control" and never call for heat.
+  zone. Writes only happen when a value changes. The hall TRV is held at
+  setback and never calls for heat.
 triggers:
 - trigger: time_pattern
   minutes: /5
@@ -97,6 +97,13 @@ variables:
     target: >-
       {{ states('input_number.downstairs_heating_family_room_temp') | float(19)
          if active and is_state('binary_sensor.family_room_occupied', 'on') else setback }}
+  # Held at setback on its own TRV sensor; never calls for heat, so it only
+  # gets hot water while another downstairs room is calling.
+  - name: hall
+    sensor: sensor.hall_sensor_temperature
+    trv: climate.hall_trv
+    calls: false
+    target: "{{ setback }}"
   plan: >-
     {% set ns = namespace(out=[]) %}
     {% for r in rooms %}
@@ -110,6 +117,12 @@ variables:
       {% else %}
         {% set call = (cur < target + 0.2) if boosting else (cur < target - 0.3) %}
         {% set sp = target + boost if call else target %}
+      {% endif %}
+      {% if r.calls is defined and not r.calls %}
+        {# Never calls for heat: the TRV just holds the target on its own sensor #}
+        {% set call = false %}
+        {% set boosting = false %}
+        {% set sp = target %}
       {% endif %}
       {% set sp = [[((sp * 2) | round) / 2, 5] | max, 28] | min %}
       {% set ns.out = ns.out + [{'room': r.name, 'trv': r.trv, 'temp': cur,

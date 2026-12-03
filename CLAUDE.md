@@ -126,22 +126,27 @@ The configuration includes REST commands for managing server hardware via Redfis
 - Uses BMC credentials stored in `secrets.yaml`
 - Fan control is currently disabled (`.yaml.disabled` extension)
 
+### Heating Overview
+
+The two zone controllers below (`automation/upstairs_heating_controller.yaml`, `automation/downstairs_heating_controller.yaml`) are the only heating automations for the TRVs and Nests. The older panhans "Advanced Heating Control" blueprint automation was removed so that generations of heating automation can't stomp on each other; don't add a second heating scheduler alongside them, extend the controllers instead.
+
 ### Upstairs Heating
 
-`automation/upstairs_heating_controller.yaml` is the only writer for the Reuben, Genevieve and Bedroom TRVs and the upstairs Nest (`climate.nest_02aa01ac111507zc`, which is the zone/boiler call for all of upstairs). Both Nests are gen2 units no longer supported by Google: they run against NoLongerEvil locally and appear in HA as MQTT climate entities, so Google Home app settings and the Google Nest integration don't apply. Its tunables live in `input_number/upstairs_heating_controller.yaml` and `input_datetime/upstairs_heating_controller.yaml`.
+`automation/upstairs_heating_controller.yaml` is the only writer for the Reuben, Genevieve, Bedroom and Landing TRVs and the upstairs Nest (`climate.nest_02aa01ac111507zc`, which is the zone/boiler call for all of upstairs). Both Nests are gen2 units no longer supported by Google: they run against NoLongerEvil locally and appear in HA as MQTT climate entities, so Google Home app settings and the Google Nest integration don't apply. Its tunables live in `input_number/upstairs_heating_controller.yaml` and `input_datetime/upstairs_heating_controller.yaml`.
 - Decisions use each room's own temperature sensor, not the TRV's (it sits on the radiator and reads high) or the Nest's (it reads ~1.5C above Reuben's room). The Nest is driven as a demand switch (heat at 22C when calling, idling at heat 16C as a failsafe floor otherwise), not as a thermostat.
-- Don't add those three TRVs back into `automation/advanced_heating_control.yaml` (the panhans blueprint, which still runs downstairs and the landing), and don't write their setpoints from other automations: two writers fight. Change the controller's targets instead.
+- Don't write those three TRVs' setpoints from other automations: two writers fight. Change the controller's targets instead.
 - `automation/reuben_room_minimum_temperature.yaml` only alerts; the floor itself is applied by the controller, only between `input_datetime.reuben_room_floor_start` and `_end` (20:00-08:00).
 - Preheat lead time uses each room's warm-up rate as learned over the last 7 days by `template/upstairs_heating_<room>_learned_warmup_rate.yaml` (median of heating episodes, recorded from the controller's `upstairs_heating_room_call` events). The `input_number` warm-up rates are only the fallback until a room has 3 episodes.
-- The landing and bathroom deliberately never call for heat.
+- The landing (held at setback, `calls: false` in the controller's room list) and the bathroom (no TRV) deliberately never call for heat.
 - `automation/heating_nightly_reset.yaml` sets every climate entity labelled `heating` to 14C at 04:00. It is house-wide for now and is meant to become per-zone. Don't label the controller's TRVs `heating`.
 
 ### Downstairs Heating
 
-`automation/downstairs_heating_controller.yaml` is the only writer for the Kitchen, Sitting Room and Family Room TRVs and the downstairs Nest (`climate.nest_02aa01ac331404h0`, in the hall; the zone/boiler call for downstairs). It works the same way as the upstairs controller (room sensors, hysteresis, TRV boost, Nest heat 22C when calling / idle 16C), but on fixed windows with no learned preheat. Tunables are in `input_number/`, `input_datetime/`, `input_boolean/` and `timer/` under `downstairs_heating_controller.yaml`.
+`automation/downstairs_heating_controller.yaml` is the only writer for the Kitchen, Sitting Room, Family Room and Hall TRVs and the downstairs Nest (`climate.nest_02aa01ac331404h0`, in the hall; the zone/boiler call for downstairs). It works the same way as the upstairs controller (room sensors, hysteresis, TRV boost, Nest heat 22C when calling / idle 16C), but on fixed windows with no learned preheat. Tunables are in `input_number/`, `input_datetime/`, `input_boolean/` and `timer/` under `downstairs_heating_controller.yaml`.
 - Unless `switch.taku_holiday_mode` is on: school days (`binary_sensor.school_day`) kitchen 17C 07:00-09:00 and sitting room 19C 18:30-23:00; weekends/non-school days sitting room 19C 07:00-09:00 and 18:30-23:00; family room 19C while `binary_sensor.family_room_occupied` (Aqara FP2, debounced in `template/binary_sensor_family_room_occupied.yaml`) is on. Setback 16C otherwise.
 - `input_boolean.sitting_room_laundry_drying` keeps the sitting room radiator heating (up to 22C, regardless of schedule or holiday mode) for a few hours, timed by `automation/sitting_room_laundry_drying_override.yaml`.
-- The hall and landing TRVs stay in `automation/advanced_heating_control.yaml` and never call for heat. Don't add the controller's TRVs back there, and don't write their setpoints from other automations.
+- The hall TRV is held at setback (`calls: false` in the controller's room list) and never calls for heat. Don't write the controller's TRVs' setpoints from other automations.
+- Every TRV now belongs to one of the two controllers, so none of them should carry the `heating` label used by `automation/heating_nightly_reset.yaml`.
 
 ### Energy Monitoring and Solar Integration
 
