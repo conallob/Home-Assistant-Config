@@ -93,8 +93,7 @@ actions:
       error: true
 # Verify the sync really landed: the checkout must be on main, at the
 # requested sha (or at origin/main when no sha was given). A sync command can
-# exit 0 without moving anything (e.g. checkout on another branch), which is
-# how deploys silently stopped landing in Nov 2026.
+# exit 0 without moving anything (e.g. checkout left on another branch).
 - action: shell_command.git_deploy_state
   response_variable: state_result
 - variables:

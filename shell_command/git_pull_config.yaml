@@ -1,10 +1,9 @@
 # Git pull integration (loaded via `shell_command: !include_dir_merge_named`).
 
 # Latest main - used when the webhook is called without a sha. Always checks
-# out main first: a bare `git pull` follows whatever branch the live checkout
-# happens to be on, and in Nov 2026 the checkout sat on another branch for over
-# a week, so every deploy "succeeded" while nothing on main was picked up.
-# Fast-forward only, so local divergence fails loudly instead of being merged.
+# out main first, so it never follows some other branch the live checkout
+# might have been left on. Fast-forward only, so local divergence fails loudly
+# instead of being merged.
 git_pull_config: >-
   git config --global --add safe.directory /config &&
   cd /config &&
