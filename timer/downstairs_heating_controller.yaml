@@ -1,0 +1,8 @@
+sitting_room_laundry_drying:
+  name: "Sitting Room - Laundry Drying"
+  # Started by "Sitting Room - Laundry Drying Override" when
+  # input_boolean.sitting_room_laundry_drying turns on; restored across
+  # restarts so the override can't get stuck on.
+  duration: "03:00:00"
+  restore: true
+  icon: mdi:tshirt-crew

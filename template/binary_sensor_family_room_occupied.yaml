@@ -1,0 +1,16 @@
+# Family room occupancy for "Downstairs Heating - Controller", from the Aqara
+# FP2 mmWave sensor (whole-room detector and the two desk zones). Debounced so
+# a walk-through doesn't start the radiator (on after 5 minutes) and a brief
+# dropout while sitting still doesn't stop it (off after 10 minutes).
+binary_sensor:
+  - name: "Family Room Occupied"
+    unique_id: family_room_occupied
+    device_class: occupancy
+    state: >-
+      {{ is_state('binary_sensor.presence_sensor_fp2_room_detector', 'on')
+         or is_state('binary_sensor.presence_sensor_fp2_presence_conall_desk', 'on')
+         or is_state('binary_sensor.presence_sensor_fp2_ciara_desk', 'on') }}
+    delay_on:
+      minutes: 5
+    delay_off:
+      minutes: 10

@@ -9,6 +9,7 @@ deploy_status:
     - idle
     - pulling
     - checking
+    - reload_input_boolean
     - reload_input_select
     - reload_input_number
     - reload_input_datetime

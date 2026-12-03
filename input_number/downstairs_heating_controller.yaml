@@ -1,0 +1,50 @@
+downstairs_heating_sitting_room_temp:
+  name: "Downstairs Heating - Sitting Room Temperature"
+  min: 14
+  max: 23
+  step: 0.5
+  initial: 19
+  unit_of_measurement: "°C"
+  icon: mdi:sofa
+downstairs_heating_kitchen_temp:
+  name: "Downstairs Heating - Kitchen Morning Temperature"
+  min: 14
+  max: 23
+  step: 0.5
+  initial: 17
+  unit_of_measurement: "°C"
+  icon: mdi:countertop
+downstairs_heating_family_room_temp:
+  name: "Downstairs Heating - Family Room Occupied Temperature"
+  min: 14
+  max: 23
+  step: 0.5
+  initial: 19
+  unit_of_measurement: "°C"
+  icon: mdi:account-group
+downstairs_heating_setback_temp:
+  name: "Downstairs Heating - Setback Temperature"
+  min: 10
+  max: 19
+  step: 0.5
+  initial: 16
+  unit_of_measurement: "°C"
+  icon: mdi:thermometer-chevron-down
+sitting_room_laundry_drying_hours:
+  name: "Sitting Room - Laundry Drying Duration"
+  min: 1
+  max: 8
+  step: 0.5
+  initial: 3
+  unit_of_measurement: "h"
+  icon: mdi:timer-outline
+# Safety cap while drying laundry: the radiator stays on until the room
+# reaches this, so it can't run away overnight.
+sitting_room_laundry_drying_max_temp:
+  name: "Sitting Room - Laundry Drying Max Temperature"
+  min: 18
+  max: 25
+  step: 0.5
+  initial: 22
+  unit_of_measurement: "°C"
+  icon: mdi:thermometer-alert
