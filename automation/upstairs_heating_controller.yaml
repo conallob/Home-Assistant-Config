@@ -31,8 +31,9 @@ description: >-
   a value changes, to spare TRV batteries and avoid churning the Nest (gen2,
   local via NoLongerEvil over MQTT). When a room
   starts or stops calling it fires upstairs_heating_room_call (room, call,
-  temperature), which the learned warm-up rate sensors record. The landing and
-  bathroom never call for heat; they get heat only while a bedroom does.
+  temperature), which the learned warm-up rate sensors record. The landing TRV
+  is held at setback and, like the bathroom (no TRV), never calls for heat; it
+  gets heat only while a bedroom does.
 triggers:
 - trigger: time_pattern
   minutes: /5
@@ -94,11 +95,23 @@ variables:
     floor: ''
     floor_start: ''
     floor_end: ''
+  # Held at setback on its own TRV sensor; never calls for heat, so it only
+  # gets hot water while a bedroom is calling.
+  - name: landing
+    sensor: sensor.atc_4416_temperature
+    trv: climate.landing_trv
+    calls: false
+    ready: ''
+    rate: ''
+    learned: ''
+    floor: ''
+    floor_start: ''
+    floor_end: ''
   plan: >-
     {% set ns = namespace(out=[]) %}
     {% for r in rooms %}
       {% set t = namespace(v=setback) %}
-      {% if active %}
+      {% if active and r.ready %}
         {# Prefer the rate learned over the last 7 days; fall back to the helper #}
         {% set learned = states(r.learned) | float(0) %}
         {% set rate = [learned if learned > 0 else states(r.rate) | float(1), 0.1] | max %}
@@ -132,6 +145,12 @@ variables:
       {% else %}
         {% set call = (cur < target + 0.2) if boosting else (cur < target - 0.3) %}
         {% set sp = target + boost if call else target %}
+      {% endif %}
+      {% if r.calls is defined and not r.calls %}
+        {# Never calls for heat: the TRV just holds the target on its own sensor #}
+        {% set call = false %}
+        {% set boosting = false %}
+        {% set sp = target %}
       {% endif %}
       {% set sp = [[((sp * 2) | round) / 2, 5] | max, 28] | min %}
       {% set ns.out = ns.out + [{'room': r.name, 'trv': r.trv, 'temp': cur,
