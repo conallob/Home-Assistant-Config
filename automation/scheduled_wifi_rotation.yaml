@@ -5,7 +5,10 @@ description: >-
   so a WiFi-only device can only get back online when a parent scans today's
   QR code. A second trigger two hours later is a watchdog: if the passphrase
   has not been rotated in the last 26 hours (UniFi/API error, HA was down, ...)
-  it notifies the phone.
+  it notifies the phone. Both triggers are gated on the master switch
+  input_boolean.scheduled_wifi_rotation_enabled (off by default); with it off
+  nothing rotates and the watchdog stays quiet. script.rotate_scheduled_wifi
+  can still be run by hand.
 id: scheduled_wifi_rotation
 mode: single
 triggers:
@@ -16,6 +19,10 @@ triggers:
     at: input_datetime.scheduled_wifi_rotation_time
     offset: "02:00:00"
     id: watchdog
+conditions:
+  - condition: state
+    entity_id: input_boolean.scheduled_wifi_rotation_enabled
+    state: "on"
 actions:
   - choose:
       - conditions:

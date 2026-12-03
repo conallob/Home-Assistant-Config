@@ -1,0 +1,10 @@
+# Master switch for the daily "Scheduled" WiFi passphrase rotation
+# (automation/scheduled_wifi_rotation.yaml). Off by default: there is
+# deliberately no `initial:`, so it starts off when first created and then
+# keeps whatever state it had across restarts (an `initial: false` would
+# silently switch rotation off again on every HA restart).
+# Only gates the scheduled run and its watchdog; script.rotate_scheduled_wifi
+# can still be run by hand.
+scheduled_wifi_rotation_enabled:
+  name: "Scheduled WiFi - Daily Rotation Enabled"
+  icon: mdi:wifi-sync
