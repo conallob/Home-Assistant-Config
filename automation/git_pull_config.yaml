@@ -14,7 +14,9 @@ description: >-
   is reachable without authentication (local_only: false) - the webhook id is
   the only secret - which is why the sha is strictly validated before it
   reaches a shell command, and categories are only ever compared against a
-  fixed map, never used to build a command.
+  fixed map, never used to build a command. After syncing it verifies with
+  shell_command.git_deploy_state that the checkout is really on main at the
+  target commit, and otherwise notifies the phone and stops before reloading.
 triggers:
 - webhook_id: github_git_pull_config
   local_only: false
@@ -89,6 +91,33 @@ actions:
     then:
     - stop: "git_pull_config failed (returncode {{ pull_result.returncode }}): {{ pull_result.stderr }}"
       error: true
+# Verify the sync really landed: the checkout must be on main, at the
+# requested sha (or at origin/main when no sha was given). A sync command can
+# exit 0 without moving anything (e.g. checkout on another branch), which is
+# how deploys silently stopped landing in Nov 2026.
+- action: shell_command.git_deploy_state
+  response_variable: state_result
+- variables:
+    deployed: "{{ (state_result.stdout | default('')).split() }}"
+    landed: >-
+      {{ deployed | count == 3 and deployed[2] == 'main'
+         and deployed[0] == (sha if sha != '' else deployed[1]) }}
+- if:
+  - condition: template
+    value_template: "{{ not landed }}"
+  then:
+  - action: notify.conall_phone
+    data:
+      title: Config deploy did not land
+      message: >-
+        Wanted {{ (sha if sha != '' else 'origin/main')[:12] }}, but the live
+        checkout is at {{ (deployed[0] | default('?'))[:12] }} on branch
+        "{{ deployed[2] | default('?') }}" (origin/main
+        {{ (deployed[1] | default('?'))[:12] }}). Nothing was reloaded.
+  - stop: >-
+      Checkout did not reach the target: {{ state_result.stdout | default('') | trim }}
+      {{ state_result.stderr | default('') | trim }}
+    error: true
 - action: input_select.select_option
   target:
     entity_id: input_select.deploy_status
