@@ -4,6 +4,9 @@ default_config:
 # Input Booleans — manual toggles, one file per feature under input_boolean/
 input_boolean: !include_dir_merge_named input_boolean
 
+# Input Texts — one file per feature under input_text/
+input_text: !include_dir_merge_named input_text
+
 # Input Numbers — tracked machine settings, one file per feature under input_number/
 input_number: !include_dir_merge_named input_number
 

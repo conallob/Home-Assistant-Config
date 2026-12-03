@@ -11,6 +11,7 @@ deploy_status:
     - checking
     - reload_input_boolean
     - reload_input_select
+    - reload_input_text
     - reload_input_number
     - reload_input_datetime
     - reload_timer
