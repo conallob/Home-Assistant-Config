@@ -1,0 +1,37 @@
+id: taku_holiday_mode_off_on_arrival
+alias: Taku Holiday Mode - Off When Conall Or Ciara Returns
+description: >-
+  Turns switch.taku_holiday_mode off when Conall or Ciara arrives home after
+  being away for more than 24 hours, so the heating controllers go back to
+  their normal schedules without anyone remembering to flip it. The away
+  duration is how long the person was in not_home before this arrival
+  (trigger.from_state.last_changed); the trigger is restricted to
+  not_home -> home, so unknown/unavailable blips on the tracker never count.
+  Short trips leave holiday mode alone. Sends a phone notification when it
+  acts.
+triggers:
+  - trigger: state
+    entity_id:
+      - person.conall_o_brien
+      - person.ciara_o_brien
+    from: not_home
+    to: home
+conditions:
+  - condition: state
+    entity_id: switch.taku_holiday_mode
+    state: "on"
+  - condition: template
+    value_template: >-
+      {{ now() - trigger.from_state.last_changed > timedelta(hours=24) }}
+actions:
+  - action: switch.turn_off
+    target:
+      entity_id: switch.taku_holiday_mode
+  - action: notify.conall_phone
+    data:
+      title: Holiday mode off
+      message: >-
+        {{ trigger.to_state.name }} is home after
+        {{ ((now() - trigger.from_state.last_changed).total_seconds() / 3600) | round(0) | int }}h
+        away, so Taku holiday mode has been turned off.
+mode: single
