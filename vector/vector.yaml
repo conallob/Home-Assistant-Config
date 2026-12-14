@@ -25,10 +25,26 @@ sources:
     mode: udp
     address: 0.0.0.0:514
 
+  # Home Assistant Core's own log. The add-on maps /config read-write and HA
+  # writes /config/home-assistant.log (the add-on's default config reads it too).
+  # A traceback is several lines, so join continuation lines onto the line that
+  # starts with a timestamp. read_from: end avoids replaying the whole file when
+  # Vector's checkpoint is lost.
+  ha_core_log:
+    type: file
+    include:
+      - /config/home-assistant.log
+    read_from: end
+    multiline:
+      start_pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}'
+      mode: halt_before
+      condition_pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}'
+      timeout_ms: 1000
+
 transforms:
   logs_labels:
     type: remap
-    inputs: [syslog_tcp, syslog_udp]
+    inputs: [syslog_tcp, syslog_udp, ha_core_log]
     source: |
       .site = "woodlands"
       .tier = "besteffort"
