@@ -76,5 +76,5 @@ sinks:
       project_id: observability-494609
     buffer:
       type: disk
-      max_size: 268435456
+      max_size: 335544320   # 320 MiB; Vector rejects anything under 268435488 bytes (256 MiB + 32)
       when_full: block
