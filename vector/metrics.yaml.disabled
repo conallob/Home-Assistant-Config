@@ -1,0 +1,92 @@
+# Vector add-on, METRICS (site: woodlands). DISABLED: not loaded by the add-on.
+# Rename to metrics.yaml (and load alongside vector.yaml) once the open
+# questions in README.md are settled.
+#
+# Logs:    syslog -> GCS (taku-obs-logs, ha/ prefix) and Cloud Logging
+# Metrics: Home Assistant's /api/prometheus, the cloudprober add-on and
+#          Vector's own internal metrics -> Google Telemetry API (OTLP)
+#
+# Everything goes to observability-494609 as ha-otel-writer. Design and the
+# split between this and the homelab cluster: conallob/homelab
+# docs/decisions/005-observability.md.
+#
+# NOT YET VALIDATED with `vector validate`. The `opentelemetry` sink is beta,
+# and Vector documents OTLP pass-through; whether natively scraped Prometheus
+# metrics encode to OTLP that the Telemetry API accepts (it needs `location`
+# and Prometheus-compatible names) is unproven. If the metrics sink is
+# rejected, fall back to Grafana Alloy for the metrics leg and keep Vector for
+# logs; nothing else in this file depends on it.
+#
+# Secrets: see vector/README.md. The HA long-lived token is read through a
+# `secret` backend, never inline, and the service account key stays out of git.
+
+secret:
+  local:
+    type: file
+    path: /config/vector/secrets.json   # {"ha_token": "..."}; gitignored
+
+sources:
+  # Home Assistant itself. Needs the `prometheus:` integration (enabled in
+  # configuration.yaml) and a long-lived access token.
+  ha_core:
+    type: prometheus_scrape
+    endpoints:
+      - http://homeassistant:8123/api/prometheus
+    scrape_interval_secs: 60
+    auth:
+      strategy: bearer
+      token: SECRET[local.ha_token]
+
+  # The cloudprober add-on (cloudprober/base.cfg). It stamps its own
+  # site/deployment labels, so those survive here untouched.
+  # TODO: confirm the add-on hostname; 9313 must be published by the add-on.
+  cloudprober:
+    type: prometheus_scrape
+    endpoints:
+      - http://homeassistant:9313/metrics
+    scrape_interval_secs: 30
+
+  # Further add-ons go here, one source each, then into `metrics_labels`
+  # inputs below. Candidates that expose Prometheus metrics: Zigbee2MQTT
+  # (needs its own exporter), ESPHome via the HA integration (already in
+  # ha_core), MQTT broker exporter.
+
+  vector_internal:
+    type: internal_metrics
+    scrape_interval_secs: 60
+
+transforms:
+  # The Telemetry API rejects points without `location`; also keep `site` and
+  # `tier` as queryable labels so one Grafana can filter by them. Vector has no
+  # obvious way to set OTLP *resource* attributes on native metrics, so these
+  # go on as tags; check Metrics Explorer for rejected points after deploy.
+  metrics_labels:
+    type: remap
+    inputs: [ha_core, cloudprober, vector_internal]
+    source: |
+      .tags.site = "woodlands"
+      .tags.tier = "besteffort"
+      .tags.location = "home"
+      .tags.cluster = "home-assistant"
+      .tags.namespace = "home-assistant"
+
+sinks:
+  telemetry_metrics:
+    type: opentelemetry
+    inputs: [metrics_labels]
+    protocol:
+      type: http
+      uri: https://telemetry.googleapis.com/v1/metrics
+      method: post
+      encoding:
+        codec: otlp
+      # TODO: the Telemetry API needs a Google OAuth bearer token from the
+      # service account, not a static string. Vector's http auth has no Google
+      # service account flow, so this likely needs a token refresher (see
+      # README) or Alloy's Google auth. Left unresolved on purpose.
+      auth:
+        strategy: bearer
+        token: SECRET[local.gcp_access_token]
+      request:
+        headers:
+          x-goog-user-project: observability-494609

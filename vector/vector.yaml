@@ -1,5 +1,14 @@
-sources:
+# Vector add-on for this Home Assistant (site: woodlands): LOGS.
+#
+# syslog -> GCS (taku-obs-logs, ha/ prefix) and Cloud Logging, in
+# observability-494609 as ha-otel-writer. Metrics are in metrics.yaml.disabled
+# until its open questions are settled, so a problem there cannot stop log
+# shipping. Design: conallob/homelab docs/decisions/005-observability.md.
+#
+# NOT YET VALIDATED with `vector validate` (no binary was available when this
+# was written). Needs /config/vector/gcp/credentials.json (see README.md).
 
+sources:
   syslog_tcp:
     type: syslog
     mode: tcp
@@ -10,23 +19,56 @@ sources:
     mode: udp
     address: 0.0.0.0:514
 
+transforms:
+  logs_labels:
+    type: remap
+    inputs: [syslog_tcp, syslog_udp]
+    source: |
+      .site = "woodlands"
+      .tier = "besteffort"
+
 sinks:
   console:
     type: console
-    inputs:
-      - syslog_tcp
-      - syslog_udp
+    inputs: [logs_labels]
     target: stdout
     encoding:
       codec: json
 
-  gcp:
+  # Durable copy. objectCreator only (see infrastructure-as-code gcp/storage.tf),
+  # which cannot read the bucket, so the healthcheck must stay off.
+  gcs_logs:
+    type: gcp_cloud_storage
+    inputs: [logs_labels]
+    bucket: taku-obs-logs
+    key_prefix: "ha/woodlands/date=%F/hour=%H/"
+    filename_extension: json.gz
+    compression: gzip
+    framing:
+      method: newline_delimited
+    encoding:
+      codec: json
+    credentials_path: /config/vector/gcp/credentials.json
+    healthcheck:
+      enabled: false
+    buffer:
+      type: disk
+      max_size: 536870912   # 512 MiB; survives a WAN outage without filling the host
+      when_full: block
+    batch:
+      timeout_secs: 300
+      max_bytes: 10485760
+
+  cloud_logging:
     type: gcp_stackdriver_logs
-    inputs:
-      - syslog_tcp
-      - syslog_udp
-    project_id: "unix-logs-storage"
-    log_id: "syslog"
-    credentials_path: "/config/vector/gcp/credentials.json"
+    inputs: [logs_labels]
+    project_id: observability-494609
+    log_id: home-assistant
+    credentials_path: /config/vector/gcp/credentials.json
     resource:
-      type: "global"
+      type: global
+      project_id: observability-494609
+    buffer:
+      type: disk
+      max_size: 268435456
+      when_full: block

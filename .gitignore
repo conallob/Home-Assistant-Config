@@ -6,3 +6,7 @@ home-assistant_v2.db
 
 # Ignore .HA_VERSION, which Home Assistant uses to track it's current version
 .HA_VERSION
+
+# Vector: service account key and secret backend file
+vector/gcp/credentials.json
+vector/secrets.json
