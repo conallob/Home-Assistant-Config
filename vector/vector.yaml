@@ -48,6 +48,15 @@ transforms:
     source: |
       .site = "woodlands"
       .tier = "besteffort"
+      # Which input an event came from. Each source sets source_type itself
+      # ("syslog" for the listeners, "file" for the log file).
+      .log_source = if .source_type == "syslog" {
+        "remote_syslog"
+      } else if .source_type == "file" {
+        "home_assistant_core"
+      } else {
+        "unknown"
+      }
 
 sinks:
   console:
