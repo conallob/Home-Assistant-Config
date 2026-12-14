@@ -72,7 +72,10 @@ sinks:
     type: gcp_cloud_storage
     inputs: [logs_labels]
     bucket: taku-obs-logs
-    key_prefix: "ha/woodlands/date=%F/hour=%H/"
+    # One set of objects per input: log_source (set in logs_labels, never empty)
+    # is a path component, so remote syslog and the Home Assistant log are
+    # written to separate objects. Must stay under ha/ (the writer'"'"'s IAM prefix).
+    key_prefix: "ha/woodlands/log_source={{ log_source }}/date=%F/hour=%H/"
     filename_extension: json.gz
     compression: gzip
     framing:
