@@ -9,4 +9,4 @@ home-assistant_v2.db
 
 # Vector: service account key and secret backend file
 vector/gcp/credentials.json
-vector/secrets.json
+vector/secrets/

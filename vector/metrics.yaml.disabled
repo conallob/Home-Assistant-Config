@@ -23,7 +23,7 @@
 secret:
   local:
     type: file
-    path: /config/vector/secrets.json   # {"ha_token": "..."}; gitignored
+    path: /config/vector/secrets/secrets.json   # {"ha_token": "..."}; gitignored
 
 sources:
   # Home Assistant itself. Needs the `prometheus:` integration (enabled in
@@ -39,11 +39,13 @@ sources:
 
   # The cloudprober add-on (cloudprober/base.cfg). It stamps its own
   # site/deployment labels, so those survive here untouched.
-  # TODO: confirm the add-on hostname; 9313 must be published by the add-on.
+  # Add-on DNS name is <repo hash>-<slug>; reachable from other add-ons on the
+  # hassio network without publishing the port. NOTE: the add-on was in
+  # state `error` when this was written; fix it before relying on this target.
   cloudprober:
     type: prometheus_scrape
     endpoints:
-      - http://homeassistant:9313/metrics
+      - http://4f8920b1-cloudprober:9313/metrics
     scrape_interval_secs: 30
 
   # Further add-ons go here, one source each, then into `metrics_labels`

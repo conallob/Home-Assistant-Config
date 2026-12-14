@@ -8,6 +8,12 @@
 # NOT YET VALIDATED with `vector validate` (no binary was available when this
 # was written). Needs /config/vector/gcp/credentials.json (see README.md).
 
+# In config_mode "directory" the add-on ignores api_enabled, so declare the API
+# the add-on's ingress panel needs (see vector/README.md).
+api:
+  enabled: true
+  address: 0.0.0.0:8686
+
 sources:
   syslog_tcp:
     type: syslog
