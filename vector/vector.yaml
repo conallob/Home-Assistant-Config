@@ -39,7 +39,7 @@ sources:
 transforms:
   # The journal holds one entry per line, so a traceback arrives as several
   # events. A line that starts with a timestamp opens a new event; any other
-  # line is appended to the one before it. expire_ms flushes the last event of
+  # line is appended to the one before it. expire_after_ms flushes the last event of
   # a quiet period.
   ha_core_joined:
     type: reduce
@@ -48,7 +48,7 @@ transforms:
       match(string(.message) ?? "", r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}')
     merge_strategies:
       message: concat_newline
-    expire_ms: 1000
+    expire_after_ms: 1000
 
   logs_labels:
     type: remap
