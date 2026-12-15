@@ -1,0 +1,79 @@
+# Other Home Assistant add-ons' logs (Mosquitto, Zigbee2MQTT, Cloudprober, ...),
+# as their own log source: log_source = home_assistant_apps.
+#
+# NOT LOADED: Vector ignores a .disabled file. Rename it to apps.yaml once the
+# Vector add-on has been updated to a version with journald access
+# (conallob/hassio-addons#50: `journald: true` and journalctl in the image), and
+# check first that `journalctl` inside the add-on can read the host journal.
+# Without that, a journald source cannot start.
+#
+# Self-contained on purpose: it has its own transforms and sinks, so enabling it
+# changes nothing in vector.yaml, and a fault here cannot take the main log
+# pipeline down with it. Same credentials, bucket and project as vector.yaml.
+
+sources:
+  ha_app_logs:
+    type: journald
+    journal_directory: /var/log/journal
+    current_boot_only: true
+
+transforms:
+  # Supervisor logs each add-on under its container name as SYSLOG_IDENTIFIER
+  # (app_<hash>_<slug>; addon_<hash>_<slug> on older Supervisors). include_matches
+  # takes exact values only, so select by prefix here. Vector's own identifier is
+  # excluded: its sink errors would otherwise be fed back into the pipeline.
+  ha_app_logs_select:
+    type: filter
+    inputs: [ha_app_logs]
+    condition: |
+      id = string(.SYSLOG_IDENTIFIER) ?? ""
+      pri = string(.PRIORITY) ?? ""
+      (starts_with(id, "app_") || starts_with(id, "addon_")) && id != "app_4f8920b1_vector" && pri != "7"
+
+  ha_app_logs_labels:
+    type: remap
+    inputs: [ha_app_logs_select]
+    source: |
+      .site = "woodlands"
+      .tier = "besteffort"
+      .log_source = "home_assistant_apps"
+      id = string(.SYSLOG_IDENTIFIER) ?? ""
+      .app = replace(id, r'^(app|addon)_[0-9a-f]+_', "")
+
+sinks:
+  gcs_apps:
+    type: gcp_cloud_storage
+    inputs: [ha_app_logs_labels]
+    bucket: taku-obs-logs
+    # Under ha/ (the writer's IAM prefix), beside the other log_source= prefixes.
+    key_prefix: "ha/woodlands/log_source={{ log_source }}/date=%F/hour=%H/"
+    filename_extension: json.gz
+    compression: gzip
+    framing:
+      method: newline_delimited
+    encoding:
+      codec: json
+    credentials_path: /config/vector/gcp/credentials.json
+    healthcheck:
+      enabled: false
+    buffer:
+      type: disk
+      max_size: 536870912
+      when_full: block
+    batch:
+      timeout_secs: 300
+      max_bytes: 10485760
+
+  cloud_logging_apps:
+    type: gcp_stackdriver_logs
+    inputs: [ha_app_logs_labels]
+    project_id: observability-494609
+    log_id: home-assistant-apps
+    credentials_path: /config/vector/gcp/credentials.json
+    resource:
+      type: global
+      project_id: observability-494609
+    buffer:
+      type: disk
+      max_size: 335544320   # must be at least 268435488 bytes
+      when_full: block
