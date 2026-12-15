@@ -47,8 +47,8 @@ sinks:
     bucket: taku-obs-logs
     # Under ha/ (the writer's IAM prefix), beside the other log_source= prefixes.
     key_prefix: "ha/woodlands/log_source={{ log_source }}/date=%F/hour=%H/"
-    filename_extension: json.zst
-    compression: zstd
+    filename_extension: json.gz
+    compression: gzip
     framing:
       method: newline_delimited
     encoding:
