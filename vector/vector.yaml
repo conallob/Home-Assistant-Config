@@ -25,34 +25,42 @@ sources:
     mode: udp
     address: 0.0.0.0:514
 
-  # Home Assistant Core's own log. The add-on maps /config read-write and HA
-  # writes /config/home-assistant.log (the add-on's default config reads it too).
-  # A traceback is several lines, so join continuation lines onto the line that
-  # starts with a timestamp. read_from: end avoids replaying the whole file when
-  # Vector's checkpoint is lost.
+  # Home Assistant Core's own log. HAOS does not write /config/home-assistant.log
+  # (only a stale .fault file exists there), so read it from the host journal,
+  # where Supervisor files the core container under SYSLOG_IDENTIFIER
+  # "homeassistant". Needs the add-on's `journald: true` (Vector add-on 0.62.0+).
   ha_core_log:
-    type: file
-    include:
-      - /config/home-assistant.log
-    read_from: end
-    multiline:
-      start_pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}'
-      mode: halt_before
-      condition_pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}'
-      timeout_ms: 1000
+    type: journald
+    journal_directory: /var/log/journal
+    current_boot_only: true
+    include_matches:
+      SYSLOG_IDENTIFIER: ["homeassistant"]
 
 transforms:
+  # The journal holds one entry per line, so a traceback arrives as several
+  # events. A line that starts with a timestamp opens a new event; any other
+  # line is appended to the one before it. expire_ms flushes the last event of
+  # a quiet period.
+  ha_core_joined:
+    type: reduce
+    inputs: [ha_core_log]
+    starts_when: |
+      match(string(.message) ?? "", r'^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}')
+    merge_strategies:
+      message: concat_newline
+    expire_ms: 1000
+
   logs_labels:
     type: remap
-    inputs: [syslog_tcp, syslog_udp, ha_core_log]
+    inputs: [syslog_tcp, syslog_udp, ha_core_joined]
     source: |
       .site = "woodlands"
       .tier = "besteffort"
       # Which input an event came from. Each source sets source_type itself
-      # ("syslog" for the listeners, "file" for the log file).
+      # ("syslog" for the listeners, "journald" for the Home Assistant log).
       .log_source = if .source_type == "syslog" {
         "remote_syslog"
-      } else if .source_type == "file" {
+      } else if .source_type == "journald" {
         "home_assistant_core"
       } else {
         "unknown"
