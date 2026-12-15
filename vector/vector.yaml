@@ -84,8 +84,8 @@ sinks:
     # is a path component, so remote syslog and the Home Assistant log are
     # written to separate objects. Must stay under ha/ (the writer's IAM prefix).
     key_prefix: "ha/woodlands/log_source={{ log_source }}/date=%F/hour=%H/"
-    filename_extension: json.gz
-    compression: gzip
+    filename_extension: json.zst
+    compression: zstd
     framing:
       method: newline_delimited
     encoding:
