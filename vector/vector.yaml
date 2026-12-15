@@ -58,23 +58,31 @@ transforms:
         "unknown"
       }
 
-sinks:
-  console:
-    type: console
+  # What is not worth storing, dropped here so neither sink pays for it:
+  # * debug-level remote syslog (the access points emit a stream of radio and
+  #   retry counters at debug);
+  # * the gateway's DNS ad-block log (coredns), one event per blocked query,
+  #   carrying each client's IP and MAC address and the domain it asked for.
+  logs_filtered:
+    type: filter
     inputs: [logs_labels]
-    target: stdout
-    encoding:
-      codec: json
+    condition: |
+      msg = string(.message) ?? ""
+      sev = string(.severity) ?? ""
+      !(.log_source == "remote_syslog" && (sev == "debug" || starts_with(msg, "coredns[")))
 
+# There is deliberately no console sink: it echoed every event, remote syslog
+# included, into this add-on's log, which Home Assistant keeps and shows.
+sinks:
   # Durable copy. objectCreator only (see infrastructure-as-code gcp/storage.tf),
   # which cannot read the bucket, so the healthcheck must stay off.
   gcs_logs:
     type: gcp_cloud_storage
-    inputs: [logs_labels]
+    inputs: [logs_filtered]
     bucket: taku-obs-logs
     # One set of objects per input: log_source (set in logs_labels, never empty)
     # is a path component, so remote syslog and the Home Assistant log are
-    # written to separate objects. Must stay under ha/ (the writer'"'"'s IAM prefix).
+    # written to separate objects. Must stay under ha/ (the writer's IAM prefix).
     key_prefix: "ha/woodlands/log_source={{ log_source }}/date=%F/hour=%H/"
     filename_extension: json.gz
     compression: gzip
@@ -95,7 +103,7 @@ sinks:
 
   cloud_logging:
     type: gcp_stackdriver_logs
-    inputs: [logs_labels]
+    inputs: [logs_filtered]
     project_id: observability-494609
     log_id: home-assistant
     credentials_path: /config/vector/gcp/credentials.json

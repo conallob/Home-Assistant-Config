@@ -1,6 +1,6 @@
 # Vector add-on
 
-Config: `vector.yaml` (logs, live) and `metrics.yaml.disabled` (metrics, not loaded yet), in `/config/vector/`.
+Config: `vector.yaml` (logs, live), `apps.yaml.disabled` (other add-ons' logs, staged until the add-on has journal access) and `metrics.yaml.disabled` (metrics, not loaded yet), in `/config/vector/`.
 Design: [`conallob/homelab` ADR 005](https://github.com/conallob/homelab/blob/main/docs/decisions/005-observability.md).
 
 Writes to GCP project `observability-494609` as `ha-otel-writer`
