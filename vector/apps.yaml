@@ -35,7 +35,7 @@ transforms:
     inputs: [ha_app_logs_select]
     source: |
       .site = "woodlands"
-      .tier = "besteffort"
+      .tier = "production"
       .log_source = "home_assistant_apps"
       id = string(.SYSLOG_IDENTIFIER) ?? ""
       .app = replace(id, r'^(app|addon)_[0-9a-f]+_', "")

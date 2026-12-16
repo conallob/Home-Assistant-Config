@@ -55,7 +55,7 @@ transforms:
     inputs: [syslog_tcp, syslog_udp, ha_core_joined]
     source: |
       .site = "woodlands"
-      .tier = "besteffort"
+      .tier = "production"
       # Which input an event came from. Each source sets source_type itself
       # ("syslog" for the listeners, "journald" for the Home Assistant log).
       .log_source = if .source_type == "syslog" {
