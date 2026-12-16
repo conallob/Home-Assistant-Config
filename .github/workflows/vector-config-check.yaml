@@ -1,0 +1,55 @@
+name: Vector Configuration Check
+
+# `vector validate` on vector/, with the add-on's own Vector version. Nothing
+# else in this repo's CI reads vector/, so a bad option name used to surface only
+# as "Configuration error" in the add-on log after merge (the reload is then
+# aborted and the next restart fails). --no-environment skips the sinks'
+# healthchecks and credentials, so this checks the config, not GCP.
+#
+# Keep VECTOR_VERSION equal to `version` of the Vector add-on in
+# conallob/hassio-addons (vector/config.yaml).
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'vector/**'
+      - '.github/workflows/vector-config-check.yaml'
+
+env:
+  VECTOR_VERSION: "0.62.0"
+
+jobs:
+  validate:
+    name: Vector Configuration Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Vector
+        run: |
+          set -euo pipefail
+          base="vector-${VECTOR_VERSION}-x86_64-unknown-linux-musl"
+          curl -fsSL "https://github.com/vectordotdev/vector/releases/download/v${VECTOR_VERSION}/${base}.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/vector-x86_64-unknown-linux-musl/bin" >> "$GITHUB_PATH"
+
+      # The add-on loads every *.yaml/*.yml/*.toml/*.json directly inside
+      # vector/ (in directory mode) and ignores subdirectories and .disabled
+      # files; --config-dir does the same.
+      - name: Validate the files the add-on loads
+        run: vector validate --no-environment --config-dir vector
+
+      # Staged configs are not loaded, but they should still be valid when they
+      # are renamed. A failure here is a warning: a staged file may rely on
+      # something (a secret backend, say) that only exists on the add-on.
+      - name: Validate staged (.disabled) files
+        run: |
+          for f in vector/*.disabled; do
+            [ -e "$f" ] || continue
+            tmp="$RUNNER_TEMP/$(basename "${f%.disabled}")"
+            cp "$f" "$tmp"
+            vector validate --no-environment "$tmp" || echo "::warning file=$f::staged config does not validate on its own"
+          done

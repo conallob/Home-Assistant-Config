@@ -67,7 +67,7 @@ transforms:
     inputs: [ha_core, cloudprober, vector_internal]
     source: |
       .tags.site = "woodlands"
-      .tags.tier = "besteffort"
+      .tags.tier = "production"
       .tags.location = "home"
       .tags.cluster = "home-assistant"
       .tags.namespace = "home-assistant"
