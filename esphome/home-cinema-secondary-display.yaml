@@ -64,16 +64,17 @@ http_request:
 
 # Artwork for whatever's playing, fetched from Home Assistant's
 # media_player_proxy whenever the Media Entity Picture sensor changes.
-# This ESP32 has no PSRAM, so the image is kept small (160x160 RGB565 is
-# ~50KB) and the display uses a partial buffer - raise both only if the
-# logs show plenty of free heap.
+# This ESP32 has no PSRAM, so size is bounded by contiguous heap: 240x240
+# RGB565 is ~115KB (320x320 would be ~200KB and won't fit). The display uses
+# a partial buffer to leave room. If the logs show allocation failures, drop
+# this to 200x200 (and adjust the layout constants in the display lambda).
 image:
   - platform: online_image
     id: now_playing_art
     url: "${ha_base_url}/"
     format: JPEG
     type: RGB565
-    resize: 160x160
+    resize: 240x240
     on_download_finished:
       - component.update: main_display
     on_error:
@@ -215,7 +216,7 @@ display:
     dc_pin: ${pin_lcd_dc}
     rotation: 90
     invert_colors: false
-    buffer_size: 25%
+    buffer_size: 12.5%
     update_interval: never
     lambda: |-
       // Strip characters the fonts don't carry (emoji, CJK, box-drawing).
@@ -277,11 +278,11 @@ display:
       int artist_max = 40;
       int meta_max = 48;
       if (has_art) {
-        it.image(24, 80, id(now_playing_art));
-        text_x = 204;
-        title_max = 18;
-        artist_max = 24;
-        meta_max = 30;
+        it.image(16, 40, id(now_playing_art));
+        text_x = 272;
+        title_max = 12;
+        artist_max = 16;
+        meta_max = 20;
       }
 
       Color status_color = id(color_status_idle);
