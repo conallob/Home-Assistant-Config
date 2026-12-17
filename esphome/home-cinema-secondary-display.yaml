@@ -1,38 +1,24 @@
-# Board: Seeed Studio XIAO ESP32C6 (Seeed Studio)
-# Definition: definitions/boards/seeed_xiao_esp32c6/manifest.yaml
+# Board: NM-CYD-C5 (RockBase IoT / NMTech), a 2.8" "Cheap Yellow Display"
+# built on an ESP32-C5-WROOM-1 (16MB flash, 8MB PSRAM) with a 240x320 ST7789
+# SPI LCD and an XPT2046 resistive touch controller (unused here).
+# Pinout: https://wiki.rockbaseiot.com/docs/products/nm-cyd-c5
+#
+# The LCD, touch controller and SD card all share one SPI bus (SCK 6,
+# MOSI 7, MISO 2), each with its own chip select. Only the LCD is used, so
+# the touch (GPIO1) and SD (GPIO10) selects are held high below.
 
 substitutions:
-  # Device Info
   device_name: "home-cinema-secondary-display"
   friendly_name: "Home Cinema Secondary Display"
 
-  # Hardware: Seeed Studio XIAO ESP32C6 + Seeed Studio Round Display for XIAO
-  # https://wiki.seeedstudio.com/get_start_round_display/
-  # 1.28in round LCD, 240x240, GC9A01A driver, SPI.
-  #
-  # Pin roles below follow the Round Display for XIAO's fixed connector
-  # (it plugs straight onto the XIAO's expansion pads, so the *role* of each
-  # pin - LCD CS/DC/RST/backlight, hardware SPI clock/MOSI - is the same
-  # across every XIAO variant; only the GPIO number behind each Dx pin
-  # changes per board).
-  #
-  # First attempt (BL=D6, DC=D3, no reset_pin) booted to full-screen static
-  # "snow" - the display's raw uninitialized RAM, meaning it never received
-  # a valid init sequence. That matches DC actually being wired to the
-  # panel's RST line: every SPI transaction would toggle hardware reset
-  # mid-transfer instead of framing commands/data, so the chip never leaves
-  # reset. Switched to the other documented pinout for this board (the
-  # simple sequential D0-D3 convention) and wired up reset_pin, which was
-  # previously left unconnected. Still not confirmed on this specific unit -
-  # verify with a continuity check against the board if this doesn't fix it,
-  # same as e-ink-frame-downstairs.
-  # XIAO ESP32C6 Dx -> GPIO map: D0=GPIO0, D1=GPIO1, D2=GPIO2, D3=GPIO21, D8=GPIO19, D10=GPIO18
-  pin_spi_clk: "GPIO19"  # D8  - hardware SPI SCK
-  pin_spi_mosi: "GPIO18" # D10 - hardware SPI MOSI
-  pin_lcd_bl: "GPIO0"    # D0  - LCD backlight enable
-  pin_lcd_cs: "GPIO1"    # D1  - LCD chip select
-  pin_lcd_dc: "GPIO2"    # D2  - LCD data/command
-  pin_lcd_rst: "GPIO21"  # D3  - LCD reset
+  pin_spi_clk: "GPIO6"
+  pin_spi_mosi: "GPIO7"
+  pin_spi_miso: "GPIO2"
+  pin_lcd_cs: "GPIO23"
+  pin_lcd_dc: "GPIO24"     # not in the wiki table; from the CYM firmware docs
+  pin_lcd_bl: "GPIO25"     # backlight, PWM dimmable
+  pin_touch_cs: "GPIO1"
+  pin_sd_cs: "GPIO10"
 
   # Home Assistant base URL, used to resolve the relative entity_picture
   # path media_player.home_cinema reports (e.g. "/api/media_player_proxy/...")
@@ -44,19 +30,21 @@ esphome:
   friendly_name: ${friendly_name}
 
 esp32:
-  variant: esp32c6
-  flash_size: 4MB
+  variant: esp32c5
+  board: esp32-c5-devkitc-1
+  flash_size: 16MB
   framework:
     type: esp-idf
 
-# Enable logging
+# 8MB PSRAM: plenty for a full-width artwork image and a full-frame display
+# buffer, unlike the classic-ESP32 CYDs.
+psram:
+
 logger:
 
-# Enable IPv6
 network:
   enable_ipv6: true
 
-# Enable Home Assistant API
 api:
   encryption:
     key: !secret api_encryption_key_home_cinema_secondary_display
@@ -75,21 +63,38 @@ web_server:
 spi:
   clk_pin: ${pin_spi_clk}
   mosi_pin: ${pin_spi_mosi}
+  miso_pin: ${pin_spi_miso}
+
+# Keep the unused SPI devices on the shared bus deselected (chip selects
+# are active low).
+switch:
+  - platform: gpio
+    pin: ${pin_touch_cs}
+    id: touch_cs_hold
+    internal: true
+    restore_mode: ALWAYS_ON
+  - platform: gpio
+    pin: ${pin_sd_cs}
+    id: sd_cs_hold
+    internal: true
+    restore_mode: ALWAYS_ON
 
 http_request:
   id: http_client
   timeout: 10s
 
-# Album/show artwork for whatever's currently playing, fetched from Home
-# Assistant's media_player_proxy. Re-downloaded whenever the Media Entity
-# Picture text sensor below sees a new URL; redraws once the fetch settles
-# (success or failure) rather than racing the async download.
-online_image:
-  - id: now_playing_art
+# Artwork for whatever's playing, fetched from Home Assistant's
+# media_player_proxy whenever the Media Entity Picture sensor changes.
+# 160x160 sits on the left of the landscape panel with a text column to its
+# right; PSRAM would allow bigger, but the panel is only 240px tall and a
+# larger square squeezes the text. RGB565 = ~50KB, held in PSRAM.
+image:
+  - platform: online_image
+    id: now_playing_art
     url: "${ha_base_url}/"
     format: JPEG
     type: RGB565
-    resize: 240x240
+    resize: 160x160
     on_download_finished:
       - component.update: main_display
     on_error:
@@ -205,38 +210,42 @@ color:
     green: 40%
     blue: 40%
 
-# Fonts
 font:
   - file: "gfonts://Roboto@700"
     id: font_title
-    size: 22
-    glyphs: ' !"#$%()+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz{|}~°éèêëàâäùûüôöîïçñáíóúÁÉÍÓÚÑ''&'
+    size: 20
+    glyphs: &glyphs ' !"#$%()+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz{|}~°éèêëàâäùûüôöîïçñáíóúÁÉÍÓÚÑ''&'
   - file: "gfonts://Roboto"
     id: font_artist
-    size: 18
-    glyphs: ' !"#$%()+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz{|}~°éèêëàâäùûüôöîïçñáíóúÁÉÍÓÚÑ''&'
+    size: 16
+    glyphs: *glyphs
   - file: "gfonts://Roboto"
     id: font_meta
-    size: 13
-    glyphs: ' !"#$%()+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz{|}~°éèêëàâäùûüôöîïçñáíóúÁÉÍÓÚÑ''&'
+    size: 14
+    glyphs: *glyphs
   - file: "gfonts://Roboto"
     id: font_status
-    size: 15
-    glyphs: ' !"#$%()+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[]^_abcdefghijklmnopqrstuvwxyz{|}~°éèêëàâäùûüôöîïçñáíóúÁÉÍÓÚÑ''&'
+    size: 14
+    glyphs: *glyphs
 
 display:
-  - platform: ili9xxx
-    model: GC9A01A
+  - platform: mipi_spi
+    model: ST7789V
     id: main_display
+    dimensions:
+      width: 240
+      height: 320
     cs_pin: ${pin_lcd_cs}
     dc_pin: ${pin_lcd_dc}
-    reset_pin: ${pin_lcd_rst}
-    invert_colors: true
+    # No reset pin is exposed on this board.
+    rotation: 90   # landscape 320x240; use 270 if it is upside down
+    # Per RockBase's docs the panel wants inversion off and BGR order. If
+    # colors look inverted or red/blue swapped, flip these two.
+    invert_colors: false
+    color_order: bgr
     update_interval: never
     lambda: |-
-      // Strip characters outside basic printable ASCII + common accented
-      // Latin-1, since the fonts above only carry those glyphs and anything
-      // else (emoji, CJK, box-drawing) would otherwise render as blanks/junk.
+      // Strip characters the fonts don't carry (emoji, CJK, box-drawing).
       auto sanitize = [](std::string s) -> std::string {
         std::string result;
         for (size_t i = 0; i < s.length(); i++) {
@@ -268,54 +277,73 @@ display:
 
       it.fill(id(color_background));
 
-      int cx = 120;
-      int cy = 120;
+      // Wrap onto at most max_lines lines of max_len characters, breaking
+      // at spaces where possible and ellipsizing whatever doesn't fit.
+      auto wrap = [](std::string s, size_t max_len, int max_lines) -> std::vector<std::string> {
+        std::vector<std::string> lines;
+        while (!s.empty() && (int) lines.size() < max_lines) {
+          if (s.length() <= max_len) {
+            lines.push_back(s);
+            s.clear();
+            break;
+          }
+          size_t cut = s.rfind(' ', max_len);
+          if (cut == std::string::npos || cut < max_len / 2) cut = max_len;
+          lines.push_back(s.substr(0, cut));
+          s = s.substr(cut);
+          while (!s.empty() && s[0] == ' ') s.erase(0, 1);
+        }
+        if (!s.empty() && !lines.empty()) {
+          std::string &last = lines.back();
+          if (last.length() > max_len - 3) last.resize(max_len - 3);
+          last += "...";
+        }
+        return lines;
+      };
+
+      // Landscape 320x240.
+      const int W = 320;
+      const int H = 240;
 
       std::string state = id(media_player_state).state;
 
       if (state.empty() || state == "unavailable" || state == "unknown") {
-        it.printf(cx, cy, id(font_status), id(color_status_error), TextAlign::CENTER, "Unavailable");
+        it.printf(W / 2, H / 2, id(font_artist), id(color_status_error), TextAlign::CENTER, "Unavailable");
         return;
       }
-
       if (state == "off" || state == "standby") {
-        it.printf(cx, cy, id(font_artist), id(color_status_idle), TextAlign::CENTER, "Home Cinema Off");
+        it.printf(W / 2, H / 2, id(font_artist), id(color_status_idle), TextAlign::CENTER, "Home Cinema Off");
         return;
       }
-
       if (state == "idle") {
-        it.printf(cx, cy, id(font_artist), id(color_status_idle), TextAlign::CENTER, "Nothing Playing");
+        it.printf(W / 2, H / 2, id(font_artist), id(color_status_idle), TextAlign::CENTER, "Nothing Playing");
         return;
       }
 
-      // If this source has artwork, draw it full-bleed behind the text and
-      // pull the text block down into a solid band over the bottom of it -
-      // the round bezel crops the square image to a circle for free, but
-      // arbitrary album art needs a solid backing for the text to stay
-      // legible over it. Sources without artwork (bare TV tuner, Sonos
-      // line-in) keep the original all-text layout, positioned to fit the
-      // narrower chord near the middle of the circle.
+      // With artwork: 160x160 art on the left (status and source underneath),
+      // text column on the right. Without (bare TV tuner, Sonos line-in):
+      // text only, full width.
       bool has_art = !id(media_entity_picture).state.empty();
-      int title_max = 20;
-      int artist_max = 24;
-      int source_max = 30;
-      int y_status = 35;
-      int y_title = 95;
-      int y_artist = 128;
-
+      int text_x = 12;
+      size_t title_len = 26;
+      size_t artist_len = 34;
+      size_t meta_len = 40;
+      int title_y = 40;
+      int status_x = 12;
+      int status_y = 12;
+      int source_y = 210;
       if (has_art) {
-        it.image(0, 0, id(now_playing_art));
-        it.filled_rectangle(0, 150, 240, 90, id(color_background));
-        title_max = 16;
-        artist_max = 18;
-        source_max = 18;
-        y_status = 160;
-        y_title = 182;
-        y_artist = 205;
+        it.image(8, 8, id(now_playing_art));
+        text_x = 176;
+        title_len = 12;
+        artist_len = 17;
+        meta_len = 19;
+        title_y = 12;
+        status_y = 176;
+        source_y = 200;
+        status_x = 8;
       }
 
-      // Status word - short enough to fit the narrow chord near the top,
-      // or the art overlay band when artwork is showing.
       Color status_color = id(color_status_idle);
       std::string status_text = state;
       if (state == "playing") {
@@ -328,49 +356,45 @@ display:
         status_color = id(color_status_paused);
         status_text = "Buffering";
       }
-      it.printf(cx, y_status, id(font_status), status_color, TextAlign::CENTER, "%s", status_text.c_str());
+      it.printf(status_x, status_y, id(font_status), status_color, TextAlign::TOP_LEFT, "%s", status_text.c_str());
 
-      // Title
-      std::string title = truncate(sanitize(id(media_title).state), title_max);
-      it.printf(cx, y_title, id(font_title), id(color_title), TextAlign::CENTER,
-                "%s", title.empty() ? "Unknown Title" : title.c_str());
-
-      // Artist
-      std::string artist = truncate(sanitize(id(media_artist).state), artist_max);
-      if (!artist.empty()) {
-        it.printf(cx, y_artist, id(font_artist), id(color_artist), TextAlign::CENTER, "%s", artist.c_str());
+      int y = title_y;
+      std::string title = sanitize(id(media_title).state);
+      if (title.empty()) title = "Unknown Title";
+      for (auto &line : wrap(title, title_len, 2)) {
+        it.printf(text_x, y, id(font_title), id(color_title), TextAlign::TOP_LEFT, "%s", line.c_str());
+        y += 26;
       }
 
-      if (!has_art) {
-        // Album - only shown in the all-text layout; the art card already
-        // conveys "album" visually when artwork is available, and there's
-        // no room for a 4th line in the overlay band.
-        std::string album = truncate(sanitize(id(media_album).state), 30);
-        if (!album.empty()) {
-          it.printf(cx, 155, id(font_meta), id(color_meta), TextAlign::CENTER, "%s", album.c_str());
-        }
+      y += 8;
+      for (auto &line : wrap(sanitize(id(media_artist).state), artist_len, 2)) {
+        it.printf(text_x, y, id(font_artist), id(color_artist), TextAlign::TOP_LEFT, "%s", line.c_str());
+        y += 22;
       }
 
-      // Source line: prefer app_name (e.g. "Netflix", "Spotify"), then fall
-      // back to the raw content type (e.g. "music", "tv") so there's always
-      // some indication of what's actually playing on a composite system.
+      y += 6;
+      for (auto &line : wrap(sanitize(id(media_album).state), meta_len, 2)) {
+        it.printf(text_x, y, id(font_meta), id(color_meta), TextAlign::TOP_LEFT, "%s", line.c_str());
+        y += 18;
+      }
+
+      // Source: prefer app_name (Netflix, Spotify), fall back to content type.
       std::string source_line = sanitize(id(media_app_name).state);
       if (source_line.empty()) {
         source_line = sanitize(id(media_content_type).state);
       }
-      source_line = truncate(source_line, source_max);
+      source_line = truncate(source_line, has_art ? 20 : 40);
       if (!source_line.empty()) {
-        int y_source = has_art ? 222 : 205;
-        it.printf(cx, y_source, id(font_meta), id(color_meta), TextAlign::CENTER, "%s", source_line.c_str());
+        it.printf(status_x, source_y, id(font_meta), id(color_meta), TextAlign::TOP_LEFT, "%s", source_line.c_str());
       }
 
 output:
-  - platform: gpio
+  - platform: ledc
     pin: ${pin_lcd_bl}
     id: display_backlight_output
 
 light:
-  - platform: binary
+  - platform: monochromatic
     output: display_backlight_output
     name: "${friendly_name} Backlight"
     id: display_backlight
