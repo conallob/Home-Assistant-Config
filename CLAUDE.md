@@ -31,6 +31,7 @@ The `configuration.yaml` file serves as the entry point and uses `!include` and 
 - `esphome/` - ESPHome device configurations for ESP32/ESP8266 devices (Bluetooth proxies, sensors, etc.)
   - `esphome/archive/` - Old/deprecated device configurations
   - `esphome/secrets.yaml` - ESPHome-specific secrets (WiFi credentials, API keys)
+- `alloy/` - Config for the Grafana Alloy add-on (metrics -> Google Telemetry API); see `alloy/README.md`. Vector (`vector/`) keeps the logs
 - `appdaemon/` - AppDaemon apps (currently only watchman for monitoring missing entities)
 - `blueprints/` - Automation and script blueprints from the community
 - `rest_command/` - RESTful API command definitions (e.g., Megatron Redfish commands, PVOutput uploads)

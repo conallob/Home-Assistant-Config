@@ -1,0 +1,48 @@
+name: Alloy Configuration Check
+
+# `alloy validate` on alloy/*.alloy with the add-on's own Alloy version, at
+# public-preview stability (otelcol.auth.google needs it, and the add-on is run
+# with stability_level: public-preview). Checks the config, not Google: it does
+# not need or use credentials.
+#
+# Keep ALLOY_VERSION equal to `version` of the Alloy add-on in
+# conallob/hassio-addons (alloy/config.yaml).
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'alloy/**'
+      - '.github/workflows/alloy-config-check.yaml'
+
+env:
+  ALLOY_VERSION: "1.22.1"
+
+jobs:
+  validate:
+    name: Alloy Configuration Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Alloy
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/alloy.zip" \
+            "https://github.com/grafana/alloy/releases/download/v${ALLOY_VERSION}/alloy-linux-amd64.zip"
+          unzip -q "$RUNNER_TEMP/alloy.zip" -d "$RUNNER_TEMP/alloy"
+          chmod +x "$RUNNER_TEMP/alloy/alloy-linux-amd64"
+          echo "$RUNNER_TEMP/alloy" >> "$GITHUB_PATH"
+
+      # The add-on merges every *.alloy file directly in alloy/ into one config
+      # (a directory), so validate the directory the way it is loaded.
+      - name: Validate the files the add-on loads
+        run: alloy-linux-amd64 validate --stability.level=public-preview alloy
+
+      - name: Check formatting
+        run: |
+          for f in alloy/*.alloy; do
+            alloy-linux-amd64 fmt "$f" | diff -u "$f" - || { echo "::error file=$f::run alloy fmt -w"; exit 1; }
+          done

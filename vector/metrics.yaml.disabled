@@ -1,4 +1,7 @@
 # Vector add-on, METRICS (site: woodlands). DISABLED: not loaded by the add-on.
+# Metrics run in the Alloy add-on instead (alloy/metrics.alloy, decided 2026-12-18)
+# until Vector's opentelemetry sink can authenticate to Google: conallob/homelab#70.
+# Do not enable both.
 # Rename to metrics.yaml (and load alongside vector.yaml) once the open
 # questions in README.md are settled.
 #
