@@ -5,7 +5,7 @@ Design and why Alloy and not Vector: [`conallob/homelab` ADR 005](https://github
 
 ## Add-on options
 
-Needs the Alloy add-on at 1.22.1 or later (the `stability_level` and `google_credentials_path` options). In the add-on's configuration:
+Needs the Alloy add-on at 1.23.0 or later (the `stability_level` and `google_credentials_path` options). In the add-on's configuration:
 
 ```yaml
 collect_prometheus: false     # metrics.alloy does the scraping; the add-on's own would scrape a second time

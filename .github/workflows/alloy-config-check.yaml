@@ -17,7 +17,7 @@ on:
       - '.github/workflows/alloy-config-check.yaml'
 
 env:
-  ALLOY_VERSION: "1.22.1"
+  ALLOY_VERSION: "1.23.0"
 
 jobs:
   validate:
