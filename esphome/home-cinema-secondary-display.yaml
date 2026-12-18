@@ -107,6 +107,17 @@ image:
     on_error:
       - component.update: main_display
 
+# Home Assistant delivers each attribute as a separate update a fraction of a
+# second apart. Redrawing the whole frame (and re-decoding artwork) for each
+# one is slow, so coalesce them: restart the timer on every update and draw
+# once things have settled.
+script:
+  - id: redraw_display
+    mode: restart
+    then:
+      - delay: 250ms
+      - component.update: main_display
+
 # Text sensors mirroring the composite "Home Cinema" universal media_player
 # (media_player.yaml). Whichever child device is currently active - the
 # Pioneer AVR, the TV, the Sonos Port, or the Apple TV - the universal
@@ -119,7 +130,7 @@ text_sensor:
     id: media_player_state
     on_value:
       then:
-        - component.update: main_display
+        - script.execute: redraw_display
 
   - platform: homeassistant
     name: "Media Title"
@@ -128,7 +139,7 @@ text_sensor:
     id: media_title
     on_value:
       then:
-        - component.update: main_display
+        - script.execute: redraw_display
 
   - platform: homeassistant
     name: "Media Artist"
@@ -137,7 +148,7 @@ text_sensor:
     id: media_artist
     on_value:
       then:
-        - component.update: main_display
+        - script.execute: redraw_display
 
   - platform: homeassistant
     name: "Media Album"
@@ -146,7 +157,7 @@ text_sensor:
     id: media_album
     on_value:
       then:
-        - component.update: main_display
+        - script.execute: redraw_display
 
   # App name (e.g. "Netflix", "Spotify") when the active source provides
   # one - typically the Apple TV. Falls back to media_content_type in the
@@ -180,7 +191,11 @@ text_sensor:
               - online_image.set_url:
                   id: now_playing_art
                   url: !lambda |-
-                    return std::string("${ha_base_url}") + x;
+                    // The secret may end in "/", and entity_picture starts
+                    // with one; a double slash makes HA answer 404.
+                    std::string base("${ha_base_url}");
+                    while (!base.empty() && base.back() == '/') base.pop_back();
+                    return base + x;
 
 # Colors for the display
 color:
@@ -250,6 +265,7 @@ display:
     # colors look inverted or red/blue swapped, flip these two.
     invert_colors: false
     color_order: bgr
+    data_rate: 20MHz
     update_interval: never
     lambda: |-
       // Strip characters the fonts don't carry (emoji, CJK, box-drawing).
@@ -272,6 +288,8 @@ display:
             i += 3;
           }
         }
+        // Sources report placeholders when a field doesn't apply.
+        if (result == "<n/a>" || result == "None" || result == "none") result.clear();
         return result;
       };
 
