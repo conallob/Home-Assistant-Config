@@ -21,6 +21,12 @@ file directly inside `/config/vector`, and only those. That is why
 `secrets/` and `gcp/` subdirectories: a `secrets.json` next to `vector.yaml`
 would be parsed as Vector config and stop it starting.
 
+Vector's state (journald checkpoints and the sinks' disk buffers) lives in `data_dir: /data`,
+the add-on's persistent directory. Without it Vector uses `/var/lib/vector` inside the
+container, which an add-on restart or update wipes: the journal is then re-read from the
+start of the boot (duplicate objects in GCS) and anything buffered during an outage is
+lost. Changing `data_dir` needs an add-on restart, not just a config reload.
+
 ## Files that are not in git
 
 | File | Contents |
