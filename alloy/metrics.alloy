@@ -93,8 +93,10 @@ otelcol.receiver.prometheus "google" {
 // europe-west2 (London) is the closest Google Cloud region to Ireland and is only a
 // label: Home Assistant is not in Google Cloud. It is part of the metric's resource, so
 // changing it later starts new time series instead of renaming the old ones. `cluster`
-// matches no cluster; it groups the Home Assistant series the way the homelab's
-// `cluster="homelab"` does.
+// is no cluster; it is the resource's name for this site, as the homelab's
+// `cluster="homelab"` is. It differs per site on purpose: both Home Assistants scrape the
+// same job and instance names (`home_assistant`, `supervisor:80`), so a shared value would
+// leave only the `site` label to keep their series apart.
 otelcol.processor.transform "google" {
 	error_mode = "ignore"
 
@@ -103,7 +105,7 @@ otelcol.processor.transform "google" {
 		statements = [
 			"set(attributes[\"gcp.project_id\"], \"observability-494609\")",
 			"set(attributes[\"location\"], \"europe-west2\")",
-			"set(attributes[\"cluster\"], \"home-assistant\")",
+			"set(attributes[\"cluster\"], \"home-assistant-woodlands\")",
 		]
 	}
 
