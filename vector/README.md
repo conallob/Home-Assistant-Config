@@ -41,6 +41,10 @@ exports every entity. Add `include_domains` / `exclude_entity_globs` there
 before enabling the metrics leg, or GMP ingestion cost scales with your entity
 count.
 
+## Metrics
+
+Metrics are collected by the Alloy add-on, not by Vector: see `alloy/README.md`. `metrics.yaml.disabled` stays as the Vector version for when its `opentelemetry` sink can authenticate to Google ([conallob/homelab#70](https://github.com/conallob/homelab/issues/70)). Do not enable both.
+
 ## Open
 
 * The Telemetry API wants an OAuth access token, which a service account key

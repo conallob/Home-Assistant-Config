@@ -1,0 +1,141 @@
+// Grafana Alloy add-on, METRICS (site: woodlands).
+//
+// Home Assistant, the Cloudprober add-on and Alloy itself -> an allowlist -> Google's
+// Telemetry API over OTLP, as ha-otel-writer. Production tier: nothing here depends
+// on the homelab cluster, and there is no local TSDB.
+//
+// Loaded by the add-on's `extra_config_path: alloy` (see alloy/README.md); the add-on
+// merges every *.alloy file directly in this directory into one config. Component
+// names must stay unique across those files.
+//
+// The same pipeline runs in the homelab cluster (conallob/homelab-apps apps/alloy):
+// Google reports one problem per request, and these are the ones it reported there.
+//   - resource attribute gcp.project_id is required
+//   - `location` must be a real Google Cloud region or zone ("global" is refused)
+//   - at most 200 points per request
+//   - otelcol.auth.google is public-preview, so the add-on needs
+//     `stability_level: public-preview`
+//
+// Design and why Alloy and not Vector: conallob/homelab docs/decisions/005-observability.md
+// (D1). Moving this into Vector later: conallob/homelab#70.
+
+// Home Assistant's /api/prometheus through the Supervisor proxy, authenticated with
+// the add-on's own SUPERVISOR_TOKEN. Needs the `prometheus:` integration (enabled in
+// configuration.yaml).
+prometheus.scrape "home_assistant" {
+	job_name        = "home_assistant"
+	targets         = [{"__address__" = "supervisor"}]
+	metrics_path    = "/core/api/prometheus"
+	scrape_interval = "60s"
+
+	authorization {
+		type        = "Bearer"
+		credentials = sys.env("SUPERVISOR_TOKEN")
+	}
+
+	forward_to = [prometheus.relabel.site.receiver]
+}
+
+// The Cloudprober add-on (cloudprober/base.cfg). Add-on hostname is <repo hash>-<slug>.
+// While that add-on is in state `error` this target reports up=0.
+prometheus.scrape "cloudprober" {
+	job_name        = "cloudprober"
+	targets         = [{"__address__" = "4f8920b1-cloudprober:9313"}]
+	scrape_interval = "30s"
+	forward_to      = [prometheus.relabel.site.receiver]
+}
+
+prometheus.exporter.self "alloy" { }
+
+prometheus.scrape "alloy" {
+	job_name        = "alloy"
+	targets         = prometheus.exporter.self.alloy.targets
+	scrape_interval = "60s"
+	forward_to      = [prometheus.relabel.site.receiver]
+}
+
+// `site` and `tier` as series labels, so one Grafana can filter by them.
+prometheus.relabel "site" {
+	forward_to = [prometheus.relabel.google.receiver]
+
+	rule {
+		target_label = "site"
+		replacement  = "woodlands"
+	}
+
+	rule {
+		target_label = "tier"
+		replacement  = "production"
+	}
+}
+
+// A small allowlist, not everything: /api/prometheus exports every entity, and Google
+// bills by sample. TUNE FROM THE REAL NAMES: the Home Assistant families below are the
+// integration's documented ones, not yet checked against this instance's output
+// (curl the endpoint through the add-on, or look in Alloy's UI at :12345, and list the
+// `homeassistant_*` names). Mind cardinality: one series per entity.
+prometheus.relabel "google" {
+	forward_to = [otelcol.receiver.prometheus.google.receiver]
+
+	rule {
+		source_labels = ["__name__"]
+		action        = "keep"
+		regex         = "up|homeassistant_sensor_(temperature_celsius|humidity_percent|battery_percent|power_w|energy_kwh|voltage_v|current_a)|homeassistant_climate_(current_temperature_celsius|target_temperature_celsius)|homeassistant_(binary_sensor|switch)_state|cloudprober_(total|success|latency)|alloy_build_info"
+	}
+}
+
+otelcol.receiver.prometheus "google" {
+	output {
+		metrics = [otelcol.processor.transform.google.input]
+	}
+}
+
+// europe-west2 (London) is the closest Google Cloud region to Ireland and is only a
+// label: Home Assistant is not in Google Cloud. It is part of the metric's resource, so
+// changing it later starts new time series instead of renaming the old ones. `cluster`
+// is no cluster; it is the resource's name for this site, as the homelab's
+// `cluster="homelab"` is. It differs per site on purpose: both Home Assistants scrape the
+// same job and instance names (`home_assistant`, `supervisor:80`), so a shared value would
+// leave only the `site` label to keep their series apart.
+otelcol.processor.transform "google" {
+	error_mode = "ignore"
+
+	metric_statements {
+		context    = "resource"
+		statements = [
+			"set(attributes[\"gcp.project_id\"], \"observability-494609\")",
+			"set(attributes[\"location\"], \"europe-west2\")",
+			"set(attributes[\"cluster\"], \"home-assistant-woodlands\")",
+		]
+	}
+
+	output {
+		metrics = [otelcol.processor.batch.google.input]
+	}
+}
+
+// The Telemetry API refuses a request with more than 200 points.
+otelcol.processor.batch "google" {
+	send_batch_size     = 200
+	send_batch_max_size = 200
+
+	output {
+		metrics = [otelcol.exporter.otlphttp.google.input]
+	}
+}
+
+// Application Default Credentials: the add-on option `google_credentials_path`
+// (alloy/gcp/credentials.json, a key for ha-otel-writer; not in git) is exported as
+// GOOGLE_APPLICATION_CREDENTIALS.
+otelcol.auth.google "default" {
+	project       = "observability-494609"
+	quota_project = "observability-494609"
+	scopes        = ["https://www.googleapis.com/auth/cloud-platform"]
+}
+
+otelcol.exporter.otlphttp "google" {
+	client {
+		endpoint = "https://telemetry.googleapis.com"
+		auth     = otelcol.auth.google.default.handler
+	}
+}
