@@ -28,6 +28,13 @@ substitutions:
 esphome:
   name: ${device_name}
   friendly_name: ${friendly_name}
+  # The display only redraws when a Home Assistant value arrives, so draw once
+  # at boot. Otherwise the panel shows its uninitialised memory (static) until
+  # WiFi and the API are up.
+  on_boot:
+    priority: -100
+    then:
+      - component.update: main_display
 
 esp32:
   variant: esp32c5
@@ -307,7 +314,12 @@ display:
 
       std::string state = id(media_player_state).state;
 
-      if (state.empty() || state == "unavailable" || state == "unknown") {
+      if (state.empty()) {
+        // Nothing received from Home Assistant yet (booting / reconnecting).
+        it.printf(W / 2, H / 2, id(font_artist), id(color_status_idle), TextAlign::CENTER, "Connecting...");
+        return;
+      }
+      if (state == "unavailable" || state == "unknown") {
         it.printf(W / 2, H / 2, id(font_artist), id(color_status_error), TextAlign::CENTER, "Unavailable");
         return;
       }
