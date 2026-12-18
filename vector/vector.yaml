@@ -8,6 +8,14 @@
 # NOT YET VALIDATED with `vector validate` (no binary was available when this
 # was written). Needs /config/vector/gcp/credentials.json (see README.md).
 
+# Where Vector keeps its state: the journald checkpoints (so a restart resumes
+# instead of re-reading the whole boot into GCS again) and the disk buffers of the
+# sinks below (so events queued during a WAN outage survive an add-on restart).
+# The default, /var/lib/vector, is inside the container and is lost whenever the
+# add-on restarts or updates; /data is the add-on's persistent directory. It cannot
+# be changed by a live reload: changing it needs an add-on restart.
+data_dir: /data
+
 # In config_mode "directory" the add-on ignores api_enabled, so declare the API
 # the add-on's ingress panel needs (see vector/README.md).
 api:
