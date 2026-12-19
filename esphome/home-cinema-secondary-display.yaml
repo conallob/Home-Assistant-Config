@@ -5,11 +5,16 @@
 #
 # Mounted in portrait. Two pages, swipe horizontally to switch:
 #   1. Now Playing: artwork square on top, title/artist/source underneath.
-#   2. Remote: an Apple TV style remote (d-pad, back, TV, play/pause, volume).
+#   2. Remote: d-pad, OK, Home, Play/Pause and Volume +/- for the Home Cinema.
 #
 # The LCD, touch controller and SD card all share one SPI bus (SCK 6,
 # MOSI 7, MISO 2), each with its own chip select. The SD card is unused, so
 # its select (GPIO10) is held high below.
+#
+# The Home Cinema is a universal media_player, which has no navigation
+# commands of its own, so the d-pad, OK and Home go to whichever child device
+# is currently active (see the remote_command script). Play/Pause goes to the
+# universal player itself and volume to the receiver.
 #
 # The remote needs "Allow the device to perform Home Assistant actions" turned
 # on for this device (Settings > Devices & services > ESPHome > Configure).
@@ -28,8 +33,17 @@ substitutions:
   pin_sd_cs: "GPIO10"
 
   # Home Assistant entities the remote page drives.
-  remote_entity: "remote.sitting_room_appletv"
-  volume_entity: "media_player.home_cinema"
+  home_cinema_entity: "media_player.home_cinema"
+  # Navigation is sent to the active child's remote. active_child is read from
+  # the universal player; anything else (Sonos, receiver) has nothing to
+  # navigate, so d-pad/OK/Home do nothing there.
+  appletv_child: "media_player.sitting_room_appletv"
+  appletv_remote: "remote.sitting_room_appletv"
+  tv_child: "media_player.50pus8555_12"
+  tv_remote: "remote.50pus8555_12"    # unverified: this TV was off/unavailable
+  # Volume goes straight to the receiver. The universal player's own
+  # volume_up/volume_down commands call services that don't exist.
+  volume_entity: "media_player.pioneer_vsx_934"
 
   # Home Assistant base URL, used to resolve the relative entity_picture
   # path media_player.home_cinema reports (e.g. "/api/media_player_proxy/...")
@@ -198,9 +212,11 @@ touchscreen:
               else cmd = cy < 0 ? "up" : "down";
             }
           } else if (sy >= 228 && sy <= 266) {
-            if (sx < 80) cmd = "menu";
-            else if (sx < 156) cmd = "home";
-            else cmd = "play_pause";
+            if (sx < 120) cmd = "home";
+            else {
+              id(play_pause).execute();
+              return;
+            }
           } else if (sy >= 272 && sy <= 310) {
             if (sx < 120) id(volume_down).execute();
             else id(volume_up).execute();
@@ -219,20 +235,50 @@ script:
       - delay: 250ms
       - component.update: main_display
 
-  # Apple TV remote key press (up/down/left/right/select/menu/home/play_pause).
+  # Navigation key press: up/down/left/right/select/home. Sent to the remote of
+  # whichever child the universal player says is active.
   - id: remote_command
     mode: queued
     parameters:
       cmd: string
     then:
-      - homeassistant.action:
-          action: remote.send_command
-          data:
-            entity_id: ${remote_entity}
-            command: !lambda 'return cmd;'
+      - if:
+          condition:
+            lambda: 'return id(media_active_child).state == "${appletv_child}";'
+          then:
+            - homeassistant.action:
+                action: remote.send_command
+                data:
+                  entity_id: ${appletv_remote}
+                  # Apple TV keys: up, down, left, right, select, home.
+                  command: !lambda 'return cmd;'
+          else:
+            - if:
+                condition:
+                  lambda: 'return id(media_active_child).state == "${tv_child}";'
+                then:
+                  - homeassistant.action:
+                      action: remote.send_command
+                      data:
+                        entity_id: ${tv_remote}
+                        # Philips TV key names.
+                        command: !lambda |-
+                          if (cmd == "up") return "CursorUp";
+                          if (cmd == "down") return "CursorDown";
+                          if (cmd == "left") return "CursorLeft";
+                          if (cmd == "right") return "CursorRight";
+                          if (cmd == "select") return "Confirm";
+                          return "Home";
 
-  # Volume goes to the composite Home Cinema player, which the universal
-  # media_player routes to the Pioneer receiver, not the Apple TV.
+  # Play/pause on the universal player, which forwards it to the active child.
+  - id: play_pause
+    mode: queued
+    then:
+      - homeassistant.action:
+          action: media_player.media_play_pause
+          data:
+            entity_id: ${home_cinema_entity}
+
   - id: volume_up
     mode: queued
     then:
@@ -297,6 +343,14 @@ text_sensor:
     entity_id: media_player.home_cinema
     attribute: app_name
     id: media_app_name
+
+  # Which child device the universal player is currently using; decides where
+  # the remote's navigation keys are sent.
+  - platform: homeassistant
+    name: "Media Active Child"
+    entity_id: media_player.home_cinema
+    attribute: active_child
+    id: media_active_child
 
   - platform: homeassistant
     name: "Media Content Type"
@@ -479,7 +533,7 @@ display:
         else it.circle(dot_x, 314, 3, id(color_meta));
       }
 
-      // Page 2: Apple TV style remote.
+      // Page 2: remote for the Home Cinema.
       if (id(current_page) == 1) {
         const int cx = 120;
         const int cy = 112;
@@ -497,13 +551,11 @@ display:
         it.filled_triangle(cx - 86, cy, cx - 62, cy - 14, cx - 62, cy + 14, id(color_arrow));
         it.filled_triangle(cx + 86, cy, cx + 62, cy - 14, cx + 62, cy + 14, id(color_arrow));
 
-        // Row 1: Back / TV / Play-Pause. Row 2: Volume - / Volume +.
-        it.filled_rectangle(8, 228, 72, 38, id(color_button));
-        it.printf(44, 247, id(font_artist), id(color_title), TextAlign::CENTER, "Back");
-        it.filled_rectangle(84, 228, 72, 38, id(color_button));
-        it.printf(120, 247, id(font_artist), id(color_title), TextAlign::CENTER, "TV");
-        it.filled_rectangle(160, 228, 72, 38, id(color_button));
-        it.printf(196, 247, id(font_artist), id(color_title), TextAlign::CENTER, "Play");
+        // Row 1: Home / Play-Pause. Row 2: Volume - / Volume +.
+        it.filled_rectangle(8, 228, 108, 38, id(color_button));
+        it.printf(62, 247, id(font_artist), id(color_title), TextAlign::CENTER, "Home");
+        it.filled_rectangle(124, 228, 108, 38, id(color_button));
+        it.printf(178, 247, id(font_artist), id(color_title), TextAlign::CENTER, "Play/Pause");
         it.filled_rectangle(8, 272, 108, 38, id(color_button));
         it.printf(62, 291, id(font_artist), id(color_title), TextAlign::CENTER, "Vol -");
         it.filled_rectangle(124, 272, 108, 38, id(color_button));
