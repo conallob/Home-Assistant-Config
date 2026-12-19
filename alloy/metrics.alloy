@@ -1,6 +1,6 @@
 // Grafana Alloy add-on, METRICS (site: woodlands).
 //
-// Home Assistant, the Cloudprober add-on and Alloy itself -> an allowlist -> Google's
+// Home Assistant and Alloy itself -> an allowlist -> Google's
 // Telemetry API over OTLP, as ha-otel-writer. Production tier: nothing here depends
 // on the homelab cluster, and there is no local TSDB.
 //
@@ -36,14 +36,9 @@ prometheus.scrape "home_assistant" {
 	forward_to = [prometheus.relabel.site.receiver]
 }
 
-// The Cloudprober add-on (cloudprober/base.cfg). Add-on hostname is <repo hash>-<slug>.
-// While that add-on is in state `error` this target reports up=0.
-prometheus.scrape "cloudprober" {
-	job_name        = "cloudprober"
-	targets         = [{"__address__" = "4f8920b1-cloudprober:9313"}]
-	scrape_interval = "30s"
-	forward_to      = [prometheus.relabel.site.receiver]
-}
+// Cloudprober is not scraped: it does not run on Home Assistant yet (it runs in the
+// homelab cluster only). Re-add a prometheus.scrape for 4f8920b1-cloudprober:9313
+// and "cloudprober_(total|success|latency)" in the allowlist when it does.
 
 prometheus.exporter.self "alloy" { }
 
@@ -80,7 +75,7 @@ prometheus.relabel "google" {
 	rule {
 		source_labels = ["__name__"]
 		action        = "keep"
-		regex         = "up|homeassistant_sensor_(temperature_celsius|humidity_percent|battery_percent|power_w|energy_kwh|voltage_v|current_a)|homeassistant_climate_(current_temperature_celsius|target_temperature_celsius)|homeassistant_(binary_sensor|switch)_state|cloudprober_(total|success|latency)|alloy_build_info"
+		regex         = "up|homeassistant_sensor_(temperature_celsius|humidity_percent|battery_percent|power_w|energy_kwh|voltage_v|current_a)|homeassistant_climate_(current_temperature_celsius|target_temperature_celsius)|homeassistant_(binary_sensor|switch)_state|alloy_build_info"
 	}
 }
 

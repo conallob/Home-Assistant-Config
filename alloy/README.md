@@ -1,6 +1,6 @@
 # Alloy add-on (metrics)
 
-Config: `metrics.alloy`, loaded by the Grafana Alloy add-on (`conallob/hassio-addons`, `alloy/`) through its `extra_config_path`. It scrapes Home Assistant (`/api/prometheus`), the Cloudprober add-on and Alloy itself, keeps an allowlist, and writes OTLP to Google's Telemetry API in `observability-494609` as `ha-otel-writer`. Logs stay in Vector (`vector/`).
+Config: `metrics.alloy`, loaded by the Grafana Alloy add-on (`conallob/hassio-addons`, `alloy/`) through its `extra_config_path`. It scrapes Home Assistant (`/api/prometheus`) and Alloy itself, keeps an allowlist, and writes OTLP to Google's Telemetry API in `observability-494609` as `ha-otel-writer`. Logs stay in Vector (`vector/`).
 Design and why Alloy and not Vector: [`conallob/homelab` ADR 005](https://github.com/conallob/homelab/blob/main/docs/decisions/005-observability.md), D1. Moving the metrics into Vector later, once its `opentelemetry` sink can authenticate to Google: [conallob/homelab#70](https://github.com/conallob/homelab/issues/70).
 
 ## Add-on options
@@ -35,7 +35,7 @@ curl -s -G -H "Authorization: Bearer $(gcloud auth print-access-token)" \
   "https://monitoring.googleapis.com/v1/projects/observability-494609/location/global/prometheus/api/v1/query"
 ```
 
-You should see `home_assistant`, `alloy` and, once that add-on is healthy, `cloudprober`.
+You should see `home_assistant` and `alloy`.
 
 ## Tuning
 
