@@ -5,7 +5,7 @@
 #
 # Mounted in portrait. Two pages, swipe horizontally to switch:
 #   1. Now Playing: artwork square on top, title/artist/source underneath.
-#   2. Remote: d-pad, OK, Home, Play/Pause and Volume +/- for the Home Cinema.
+#   2. Remote: d-pad, OK, Back, Home, Play/Pause, Mute and Volume +/- for the Home Cinema.
 #
 # The LCD, touch controller and SD card all share one SPI bus (SCK 6,
 # MOSI 7, MISO 2), each with its own chip select. The SD card is unused, so
@@ -88,6 +88,9 @@ ota:
 wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
+  # Mains powered and used interactively: WiFi power saving adds noticeable
+  # latency to every remote button press.
+  power_save_mode: none
 
 web_server:
   port: 80
@@ -145,6 +148,11 @@ globals:
   - id: touch_last_y
     type: int
     initial_value: '0'
+  # Remote button under the finger (0 = none): 1 up, 2 down, 3 left, 4 right,
+  # 5 select, 6 home, 7 play/pause, 8 vol -, 9 vol +, 10 back, 11 mute.
+  - id: pressed_btn
+    type: int
+    initial_value: '0'
 
 # Resistive touch. The calibration and transform below are a best guess for
 # this board and have NOT been checked on hardware: tap the four corners and
@@ -178,6 +186,29 @@ touchscreen:
               id(touch_start_x) = x;
               id(touch_start_y) = y;
               ESP_LOGD("touch", "touch x=%d y=%d", x, y);
+
+              // Work out which remote button was touched, and highlight it
+              // straight away so a press registers visibly before release.
+              int btn = 0;
+              if (id(current_page) == 1) {
+                if (y < 220) {
+                  // D-pad: centre circle is select, the ring splits into 4 quadrants.
+                  int cx = x - 120;
+                  int cy = y - 112;
+                  int r2 = cx * cx + cy * cy;
+                  if (r2 <= 42 * 42) btn = 5;
+                  else if (r2 <= 104 * 104) {
+                    if (abs(cx) > abs(cy)) btn = cx < 0 ? 3 : 4;
+                    else btn = cy < 0 ? 1 : 2;
+                  }
+                } else if (y >= 226 && y <= 268) {
+                  btn = x < 82 ? 10 : (x < 158 ? 6 : 7);
+                } else if (y >= 270 && y <= 312) {
+                  btn = x < 82 ? 8 : (x < 158 ? 11 : 9);
+                }
+              }
+              id(pressed_btn) = btn;
+              if (btn != 0) id(main_display).update();
             }
             id(touch_last_x) = x;
             id(touch_last_y) = y;
@@ -188,8 +219,8 @@ touchscreen:
           id(touch_active) = false;
           int dx = id(touch_last_x) - id(touch_start_x);
           int dy = id(touch_last_y) - id(touch_start_y);
-          int sx = id(touch_start_x);
-          int sy = id(touch_start_y);
+          int btn = id(pressed_btn);
+          id(pressed_btn) = 0;
 
           // Horizontal swipe switches page: left -> Remote, right -> Now Playing.
           if (abs(dx) > 50 && abs(dx) > 2 * abs(dy)) {
@@ -198,31 +229,24 @@ touchscreen:
             return;
           }
 
-          // Otherwise a tap, which only does something on the Remote page.
-          if (abs(dx) > 25 || abs(dy) > 25 || id(current_page) != 1) return;
-          std::string cmd;
-          if (sy < 220) {
-            // D-pad: centre circle is select, the ring splits into 4 quadrants.
-            int cx = sx - 120;
-            int cy = sy - 112;
-            int r2 = cx * cx + cy * cy;
-            if (r2 <= 42 * 42) cmd = "select";
-            else if (r2 <= 104 * 104) {
-              if (abs(cx) > abs(cy)) cmd = cx < 0 ? "left" : "right";
-              else cmd = cy < 0 ? "up" : "down";
-            }
-          } else if (sy >= 228 && sy <= 266) {
-            if (sx < 120) cmd = "home";
-            else {
-              id(play_pause).execute();
-              return;
-            }
-          } else if (sy >= 272 && sy <= 310) {
-            if (sx < 120) id(volume_down).execute();
-            else id(volume_up).execute();
-            return;
+          if (btn == 0) return;
+          // Un-highlight the button, whether or not this counts as a tap.
+          id(redraw_display).execute();
+          if (abs(dx) > 25 || abs(dy) > 25) return;
+
+          switch (btn) {
+            case 1: id(remote_command).execute("up"); break;
+            case 2: id(remote_command).execute("down"); break;
+            case 3: id(remote_command).execute("left"); break;
+            case 4: id(remote_command).execute("right"); break;
+            case 5: id(remote_command).execute("select"); break;
+            case 6: id(remote_command).execute("home"); break;
+            case 7: id(play_pause).execute(); break;
+            case 8: id(volume_down).execute(); break;
+            case 9: id(volume_up).execute(); break;
+            case 10: id(remote_command).execute("menu"); break;
+            case 11: id(toggle_mute).execute(); break;
           }
-          if (!cmd.empty()) id(remote_command).execute(cmd);
 
 # Home Assistant delivers each attribute as a separate update a fraction of a
 # second apart. Redrawing the whole frame (and re-decoding artwork) for each
@@ -235,7 +259,7 @@ script:
       - delay: 250ms
       - component.update: main_display
 
-  # Navigation key press: up/down/left/right/select/home. Sent to the remote of
+  # Navigation key press: up/down/left/right/select/home/menu (back). Sent to the remote of
   # whichever child the universal player says is active.
   - id: remote_command
     mode: queued
@@ -250,7 +274,7 @@ script:
                 action: remote.send_command
                 data:
                   entity_id: ${appletv_remote}
-                  # Apple TV keys: up, down, left, right, select, home.
+                  # Apple TV keys: up, down, left, right, select, home, menu.
                   command: !lambda 'return cmd;'
           else:
             - if:
@@ -268,6 +292,7 @@ script:
                           if (cmd == "left") return "CursorLeft";
                           if (cmd == "right") return "CursorRight";
                           if (cmd == "select") return "Confirm";
+                          if (cmd == "menu") return "Back";
                           return "Home";
 
   # Play/pause on the universal player, which forwards it to the active child.
@@ -293,6 +318,27 @@ script:
           action: media_player.volume_down
           data:
             entity_id: ${volume_entity}
+
+  # Mute toggle: the service needs the desired state, so flip what the
+  # receiver currently reports.
+  - id: toggle_mute
+    mode: queued
+    then:
+      - if:
+          condition:
+            lambda: 'return id(receiver_muted).state == "True" || id(receiver_muted).state == "true";'
+          then:
+            - homeassistant.action:
+                action: media_player.volume_mute
+                data:
+                  entity_id: ${volume_entity}
+                  is_volume_muted: "false"
+          else:
+            - homeassistant.action:
+                action: media_player.volume_mute
+                data:
+                  entity_id: ${volume_entity}
+                  is_volume_muted: "true"
 
 # Text sensors mirroring the composite "Home Cinema" universal media_player
 # (media_player.yaml). Whichever child device is currently active - the
@@ -343,6 +389,13 @@ text_sensor:
     entity_id: media_player.home_cinema
     attribute: app_name
     id: media_app_name
+
+  # Whether the receiver is muted, to decide which way the Mute button flips.
+  - platform: homeassistant
+    name: "Receiver Muted"
+    entity_id: ${volume_entity}
+    attribute: is_volume_muted
+    id: receiver_muted
 
   # Which child device the universal player is currently using; decides where
   # the remote's navigation keys are sent.
@@ -456,7 +509,7 @@ display:
     cs_pin: ${pin_lcd_cs}
     dc_pin: ${pin_lcd_dc}
     # No reset pin is exposed on this board.
-    rotation: 0   # portrait 240x320; use 180 if mounted the other way up
+    rotation: 180   # portrait 240x320, USB-C ports at the top; 0 for ports at the bottom
     # Per RockBase's docs the panel wants inversion off and BGR order. If
     # colors look inverted or red/blue swapped, flip these two.
     invert_colors: false
@@ -537,29 +590,41 @@ display:
       if (id(current_page) == 1) {
         const int cx = 120;
         const int cy = 112;
+        const int pressed = id(pressed_btn);
+        // A pressed button is highlighted until the finger lifts.
+        auto face = [&](int code) { return pressed == code ? id(color_button_accent) : id(color_button); };
+        auto arrow = [&](int code) { return pressed == code ? id(color_title) : id(color_arrow); };
+
         it.filled_circle(cx, cy, 104, id(color_button));
         // Quadrant dividers between the arrow keys.
         it.line(cx - 30, cy - 30, cx - 74, cy - 74, id(color_background));
         it.line(cx + 30, cy - 30, cx + 74, cy - 74, id(color_background));
         it.line(cx - 30, cy + 30, cx - 74, cy + 74, id(color_background));
         it.line(cx + 30, cy + 30, cx + 74, cy + 74, id(color_background));
-        it.filled_circle(cx, cy, 42, id(color_button_accent));
-        it.printf(cx, cy, id(font_artist), id(color_title), TextAlign::CENTER, "OK");
+        it.filled_circle(cx, cy, 42, pressed == 5 ? id(color_arrow) : id(color_button_accent));
+        it.printf(cx, cy, id(font_artist), pressed == 5 ? id(color_background) : id(color_title), TextAlign::CENTER, "OK");
         // Arrows.
-        it.filled_triangle(cx, cy - 86, cx - 14, cy - 62, cx + 14, cy - 62, id(color_arrow));
-        it.filled_triangle(cx, cy + 86, cx - 14, cy + 62, cx + 14, cy + 62, id(color_arrow));
-        it.filled_triangle(cx - 86, cy, cx - 62, cy - 14, cx - 62, cy + 14, id(color_arrow));
-        it.filled_triangle(cx + 86, cy, cx + 62, cy - 14, cx + 62, cy + 14, id(color_arrow));
+        it.filled_triangle(cx, cy - 86, cx - 14, cy - 62, cx + 14, cy - 62, arrow(1));
+        it.filled_triangle(cx, cy + 86, cx - 14, cy + 62, cx + 14, cy + 62, arrow(2));
+        it.filled_triangle(cx - 86, cy, cx - 62, cy - 14, cx - 62, cy + 14, arrow(3));
+        it.filled_triangle(cx + 86, cy, cx + 62, cy - 14, cx + 62, cy + 14, arrow(4));
 
-        // Row 1: Home / Play-Pause. Row 2: Volume - / Volume +.
-        it.filled_rectangle(8, 228, 108, 38, id(color_button));
-        it.printf(62, 247, id(font_artist), id(color_title), TextAlign::CENTER, "Home");
-        it.filled_rectangle(124, 228, 108, 38, id(color_button));
-        it.printf(178, 247, id(font_artist), id(color_title), TextAlign::CENTER, "Play/Pause");
-        it.filled_rectangle(8, 272, 108, 38, id(color_button));
-        it.printf(62, 291, id(font_artist), id(color_title), TextAlign::CENTER, "Vol -");
-        it.filled_rectangle(124, 272, 108, 38, id(color_button));
-        it.printf(178, 291, id(font_artist), id(color_title), TextAlign::CENTER, "Vol +");
+        // Row 1: Back / Home / Play-Pause. Row 2: Vol - / Mute / Vol +.
+        it.filled_rectangle(8, 228, 72, 38, face(10));
+        it.printf(44, 247, id(font_artist), id(color_title), TextAlign::CENTER, "Back");
+        it.filled_rectangle(84, 228, 72, 38, face(6));
+        it.printf(120, 247, id(font_artist), id(color_title), TextAlign::CENTER, "Home");
+        it.filled_rectangle(160, 228, 72, 38, face(7));
+        // Play/pause icon: a triangle and two bars.
+        it.filled_triangle(184, 237, 184, 257, 200, 247, id(color_title));
+        it.filled_rectangle(206, 237, 4, 20, id(color_title));
+        it.filled_rectangle(214, 237, 4, 20, id(color_title));
+        it.filled_rectangle(8, 272, 72, 38, face(8));
+        it.printf(44, 291, id(font_artist), id(color_title), TextAlign::CENTER, "Vol -");
+        it.filled_rectangle(84, 272, 72, 38, face(11));
+        it.printf(120, 291, id(font_artist), id(color_title), TextAlign::CENTER, "Mute");
+        it.filled_rectangle(160, 272, 72, 38, face(9));
+        it.printf(196, 291, id(font_artist), id(color_title), TextAlign::CENTER, "Vol +");
         return;
       }
 
