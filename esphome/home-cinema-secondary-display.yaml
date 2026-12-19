@@ -1,11 +1,18 @@
 # Board: NM-CYD-C5 (RockBase IoT / NMTech), a 2.8" "Cheap Yellow Display"
 # built on an ESP32-C5-WROOM-1 (16MB flash, 8MB PSRAM) with a 240x320 ST7789
-# SPI LCD and an XPT2046 resistive touch controller (unused here).
+# SPI LCD and an XPT2046 resistive touch controller.
 # Pinout: https://wiki.rockbaseiot.com/docs/products/nm-cyd-c5
 #
+# Mounted in portrait. Two pages, swipe horizontally to switch:
+#   1. Now Playing: artwork square on top, title/artist/source underneath.
+#   2. Remote: an Apple TV style remote (d-pad, back, TV, play/pause, volume).
+#
 # The LCD, touch controller and SD card all share one SPI bus (SCK 6,
-# MOSI 7, MISO 2), each with its own chip select. Only the LCD is used, so
-# the touch (GPIO1) and SD (GPIO10) selects are held high below.
+# MOSI 7, MISO 2), each with its own chip select. The SD card is unused, so
+# its select (GPIO10) is held high below.
+#
+# The remote needs "Allow the device to perform Home Assistant actions" turned
+# on for this device (Settings > Devices & services > ESPHome > Configure).
 
 substitutions:
   device_name: "home-cinema-secondary-display"
@@ -19,6 +26,10 @@ substitutions:
   pin_lcd_bl: "GPIO25"     # backlight, PWM dimmable
   pin_touch_cs: "GPIO1"
   pin_sd_cs: "GPIO10"
+
+  # Home Assistant entities the remote page drives.
+  remote_entity: "remote.sitting_room_appletv"
+  volume_entity: "media_player.home_cinema"
 
   # Home Assistant base URL, used to resolve the relative entity_picture
   # path media_player.home_cinema reports (e.g. "/api/media_player_proxy/...")
@@ -72,14 +83,9 @@ spi:
   mosi_pin: ${pin_spi_mosi}
   miso_pin: ${pin_spi_miso}
 
-# Keep the unused SPI devices on the shared bus deselected (chip selects
-# are active low).
+# Keep the unused SD card on the shared bus deselected (chip select is
+# active low).
 switch:
-  - platform: gpio
-    pin: ${pin_touch_cs}
-    id: touch_cs_hold
-    internal: true
-    restore_mode: ALWAYS_ON
   - platform: gpio
     pin: ${pin_sd_cs}
     id: sd_cs_hold
@@ -92,20 +98,115 @@ http_request:
 
 # Artwork for whatever's playing, fetched from Home Assistant's
 # media_player_proxy whenever the Media Entity Picture sensor changes.
-# 160x160 sits on the left of the landscape panel with a text column to its
-# right; PSRAM would allow bigger, but the panel is only 240px tall and a
-# larger square squeezes the text. RGB565 = ~50KB, held in PSRAM.
+# 240x240 fills the full width of the portrait panel, leaving an 80px strip
+# underneath for text. RGB565 = ~115KB, held in PSRAM.
 image:
   - platform: online_image
     id: now_playing_art
     url: "${ha_base_url}/"
     format: JPEG
     type: RGB565
-    resize: 160x160
+    resize: 240x240
     on_download_finished:
       - component.update: main_display
     on_error:
       - component.update: main_display
+
+globals:
+  - id: current_page      # 0 = Now Playing, 1 = Remote
+    type: int
+    initial_value: '0'
+  - id: touch_active
+    type: bool
+    initial_value: 'false'
+  - id: touch_start_x
+    type: int
+    initial_value: '0'
+  - id: touch_start_y
+    type: int
+    initial_value: '0'
+  - id: touch_last_x
+    type: int
+    initial_value: '0'
+  - id: touch_last_y
+    type: int
+    initial_value: '0'
+
+# Resistive touch. The calibration and transform below are a best guess for
+# this board and have NOT been checked on hardware: tap the four corners and
+# read the "touch x=.. y=.." log lines. Top-left should read near 0,0 and
+# bottom-right near 239,319. Adjust transform (swap_xy / mirror_x / mirror_y)
+# and the calibration range until they do. The display's rotation is applied
+# on top of this automatically.
+touchscreen:
+  - platform: xpt2046
+    id: main_touch
+    cs_pin: ${pin_touch_cs}
+    display: main_display
+    update_interval: 30ms
+    threshold: 400
+    calibration:
+      x_min: 280
+      x_max: 3860
+      y_min: 340
+      y_max: 3860
+    transform:
+      swap_xy: false
+      mirror_x: false
+      mirror_y: false
+    on_update:
+      - lambda: |-
+          if (!touches.empty()) {
+            int x = touches[0].x;
+            int y = touches[0].y;
+            if (!id(touch_active)) {
+              id(touch_active) = true;
+              id(touch_start_x) = x;
+              id(touch_start_y) = y;
+              ESP_LOGD("touch", "touch x=%d y=%d", x, y);
+            }
+            id(touch_last_x) = x;
+            id(touch_last_y) = y;
+          }
+    on_release:
+      - lambda: |-
+          if (!id(touch_active)) return;
+          id(touch_active) = false;
+          int dx = id(touch_last_x) - id(touch_start_x);
+          int dy = id(touch_last_y) - id(touch_start_y);
+          int sx = id(touch_start_x);
+          int sy = id(touch_start_y);
+
+          // Horizontal swipe switches page: left -> Remote, right -> Now Playing.
+          if (abs(dx) > 50 && abs(dx) > 2 * abs(dy)) {
+            id(current_page) = dx < 0 ? 1 : 0;
+            id(redraw_display).execute();
+            return;
+          }
+
+          // Otherwise a tap, which only does something on the Remote page.
+          if (abs(dx) > 25 || abs(dy) > 25 || id(current_page) != 1) return;
+          std::string cmd;
+          if (sy < 220) {
+            // D-pad: centre circle is select, the ring splits into 4 quadrants.
+            int cx = sx - 120;
+            int cy = sy - 112;
+            int r2 = cx * cx + cy * cy;
+            if (r2 <= 42 * 42) cmd = "select";
+            else if (r2 <= 104 * 104) {
+              if (abs(cx) > abs(cy)) cmd = cx < 0 ? "left" : "right";
+              else cmd = cy < 0 ? "up" : "down";
+            }
+          } else if (sy >= 228 && sy <= 266) {
+            if (sx < 80) cmd = "menu";
+            else if (sx < 156) cmd = "home";
+            else cmd = "play_pause";
+          } else if (sy >= 272 && sy <= 310) {
+            if (sx < 120) id(volume_down).execute();
+            else id(volume_up).execute();
+            return;
+          }
+          if (!cmd.empty()) id(remote_command).execute(cmd);
 
 # Home Assistant delivers each attribute as a separate update a fraction of a
 # second apart. Redrawing the whole frame (and re-decoding artwork) for each
@@ -117,6 +218,35 @@ script:
     then:
       - delay: 250ms
       - component.update: main_display
+
+  # Apple TV remote key press (up/down/left/right/select/menu/home/play_pause).
+  - id: remote_command
+    mode: queued
+    parameters:
+      cmd: string
+    then:
+      - homeassistant.action:
+          action: remote.send_command
+          data:
+            entity_id: ${remote_entity}
+            command: !lambda 'return cmd;'
+
+  # Volume goes to the composite Home Cinema player, which the universal
+  # media_player routes to the Pioneer receiver, not the Apple TV.
+  - id: volume_up
+    mode: queued
+    then:
+      - homeassistant.action:
+          action: media_player.volume_up
+          data:
+            entity_id: ${volume_entity}
+  - id: volume_down
+    mode: queued
+    then:
+      - homeassistant.action:
+          action: media_player.volume_down
+          data:
+            entity_id: ${volume_entity}
 
 # Text sensors mirroring the composite "Home Cinema" universal media_player
 # (media_player.yaml). Whichever child device is currently active - the
@@ -231,6 +361,18 @@ color:
     red: 100%
     green: 40%
     blue: 40%
+  - id: color_button
+    red: 22%
+    green: 22%
+    blue: 28%
+  - id: color_button_accent
+    red: 30%
+    green: 45%
+    blue: 90%
+  - id: color_arrow
+    red: 85%
+    green: 85%
+    blue: 90%
 
 font:
   - file: "gfonts://Roboto@700"
@@ -260,7 +402,7 @@ display:
     cs_pin: ${pin_lcd_cs}
     dc_pin: ${pin_lcd_dc}
     # No reset pin is exposed on this board.
-    rotation: 90   # landscape 320x240; use 270 if it is upside down
+    rotation: 0   # portrait 240x320; use 180 if mounted the other way up
     # Per RockBase's docs the panel wants inversion off and BGR order. If
     # colors look inverted or red/blue swapped, flip these two.
     invert_colors: false
@@ -326,10 +468,50 @@ display:
         return lines;
       };
 
-      // Landscape 320x240.
-      const int W = 320;
-      const int H = 240;
+      // Portrait 240x320.
+      const int W = 240;
+      const int H = 320;
 
+      // Page indicator dots along the bottom edge.
+      for (int i = 0; i < 2; i++) {
+        int dot_x = W / 2 - 8 + i * 16;
+        if (id(current_page) == i) it.filled_circle(dot_x, 314, 3, id(color_title));
+        else it.circle(dot_x, 314, 3, id(color_meta));
+      }
+
+      // Page 2: Apple TV style remote.
+      if (id(current_page) == 1) {
+        const int cx = 120;
+        const int cy = 112;
+        it.filled_circle(cx, cy, 104, id(color_button));
+        // Quadrant dividers between the arrow keys.
+        it.line(cx - 30, cy - 30, cx - 74, cy - 74, id(color_background));
+        it.line(cx + 30, cy - 30, cx + 74, cy - 74, id(color_background));
+        it.line(cx - 30, cy + 30, cx - 74, cy + 74, id(color_background));
+        it.line(cx + 30, cy + 30, cx + 74, cy + 74, id(color_background));
+        it.filled_circle(cx, cy, 42, id(color_button_accent));
+        it.printf(cx, cy, id(font_artist), id(color_title), TextAlign::CENTER, "OK");
+        // Arrows.
+        it.filled_triangle(cx, cy - 86, cx - 14, cy - 62, cx + 14, cy - 62, id(color_arrow));
+        it.filled_triangle(cx, cy + 86, cx - 14, cy + 62, cx + 14, cy + 62, id(color_arrow));
+        it.filled_triangle(cx - 86, cy, cx - 62, cy - 14, cx - 62, cy + 14, id(color_arrow));
+        it.filled_triangle(cx + 86, cy, cx + 62, cy - 14, cx + 62, cy + 14, id(color_arrow));
+
+        // Row 1: Back / TV / Play-Pause. Row 2: Volume - / Volume +.
+        it.filled_rectangle(8, 228, 72, 38, id(color_button));
+        it.printf(44, 247, id(font_artist), id(color_title), TextAlign::CENTER, "Back");
+        it.filled_rectangle(84, 228, 72, 38, id(color_button));
+        it.printf(120, 247, id(font_artist), id(color_title), TextAlign::CENTER, "TV");
+        it.filled_rectangle(160, 228, 72, 38, id(color_button));
+        it.printf(196, 247, id(font_artist), id(color_title), TextAlign::CENTER, "Play");
+        it.filled_rectangle(8, 272, 108, 38, id(color_button));
+        it.printf(62, 291, id(font_artist), id(color_title), TextAlign::CENTER, "Vol -");
+        it.filled_rectangle(124, 272, 108, 38, id(color_button));
+        it.printf(178, 291, id(font_artist), id(color_title), TextAlign::CENTER, "Vol +");
+        return;
+      }
+
+      // Page 1: Now Playing.
       std::string state = id(media_player_state).state;
 
       if (state.empty()) {
@@ -350,30 +532,6 @@ display:
         return;
       }
 
-      // With artwork: 160x160 art on the left (status and source underneath),
-      // text column on the right. Without (bare TV tuner, Sonos line-in):
-      // text only, full width.
-      bool has_art = !id(media_entity_picture).state.empty();
-      int text_x = 12;
-      size_t title_len = 26;
-      size_t artist_len = 34;
-      size_t meta_len = 40;
-      int title_y = 40;
-      int status_x = 12;
-      int status_y = 12;
-      int source_y = 210;
-      if (has_art) {
-        it.image(8, 8, id(now_playing_art));
-        text_x = 176;
-        title_len = 12;
-        artist_len = 17;
-        meta_len = 19;
-        title_y = 12;
-        status_y = 176;
-        source_y = 200;
-        status_x = 8;
-      }
-
       Color status_color = id(color_status_idle);
       std::string status_text = state;
       if (state == "playing") {
@@ -386,36 +544,54 @@ display:
         status_color = id(color_status_paused);
         status_text = "Buffering";
       }
-      it.printf(status_x, status_y, id(font_status), status_color, TextAlign::TOP_LEFT, "%s", status_text.c_str());
 
-      int y = title_y;
-      std::string title = sanitize(id(media_title).state);
-      if (title.empty()) title = "Unknown Title";
-      for (auto &line : wrap(title, title_len, 2)) {
-        it.printf(text_x, y, id(font_title), id(color_title), TextAlign::TOP_LEFT, "%s", line.c_str());
-        y += 26;
-      }
-
-      y += 8;
-      for (auto &line : wrap(sanitize(id(media_artist).state), artist_len, 2)) {
-        it.printf(text_x, y, id(font_artist), id(color_artist), TextAlign::TOP_LEFT, "%s", line.c_str());
-        y += 22;
-      }
-
-      y += 6;
-      for (auto &line : wrap(sanitize(id(media_album).state), meta_len, 2)) {
-        it.printf(text_x, y, id(font_meta), id(color_meta), TextAlign::TOP_LEFT, "%s", line.c_str());
-        y += 18;
-      }
-
-      // Source: prefer app_name (Netflix, Spotify), fall back to content type.
       std::string source_line = sanitize(id(media_app_name).state);
       if (source_line.empty()) {
         source_line = sanitize(id(media_content_type).state);
       }
-      source_line = truncate(source_line, has_art ? 20 : 40);
-      if (!source_line.empty()) {
-        it.printf(status_x, source_y, id(font_meta), id(color_meta), TextAlign::TOP_LEFT, "%s", source_line.c_str());
+
+      const int x = 8;
+      bool has_art = !id(media_entity_picture).state.empty();
+      if (has_art) {
+        // 240x240 artwork on top; one line each of title/artist and a
+        // status + source line in the 80px strip underneath.
+        it.image(0, 0, id(now_playing_art));
+        std::string title = truncate(sanitize(id(media_title).state), 20);
+        it.printf(x, 244, id(font_title), id(color_title), TextAlign::TOP_LEFT,
+                  "%s", title.empty() ? "Unknown Title" : title.c_str());
+        std::string artist = truncate(sanitize(id(media_artist).state), 28);
+        if (!artist.empty()) {
+          it.printf(x, 268, id(font_artist), id(color_artist), TextAlign::TOP_LEFT, "%s", artist.c_str());
+        }
+        it.printf(x, 294, id(font_status), status_color, TextAlign::TOP_LEFT, "%s", status_text.c_str());
+        source_line = truncate(source_line, 22);
+        if (!source_line.empty()) {
+          it.printf(W - x, 294, id(font_meta), id(color_meta), TextAlign::TOP_RIGHT, "%s", source_line.c_str());
+        }
+      } else {
+        // No artwork (bare TV tuner, Sonos line-in): use the whole panel for text.
+        it.printf(x, 16, id(font_status), status_color, TextAlign::TOP_LEFT, "%s", status_text.c_str());
+        int y = 56;
+        std::string title = sanitize(id(media_title).state);
+        if (title.empty()) title = "Unknown Title";
+        for (auto &line : wrap(title, 20, 3)) {
+          it.printf(x, y, id(font_title), id(color_title), TextAlign::TOP_LEFT, "%s", line.c_str());
+          y += 26;
+        }
+        y += 10;
+        for (auto &line : wrap(sanitize(id(media_artist).state), 28, 2)) {
+          it.printf(x, y, id(font_artist), id(color_artist), TextAlign::TOP_LEFT, "%s", line.c_str());
+          y += 22;
+        }
+        y += 8;
+        for (auto &line : wrap(sanitize(id(media_album).state), 32, 3)) {
+          it.printf(x, y, id(font_meta), id(color_meta), TextAlign::TOP_LEFT, "%s", line.c_str());
+          y += 18;
+        }
+        source_line = truncate(source_line, 36);
+        if (!source_line.empty()) {
+          it.printf(x, 290, id(font_meta), id(color_meta), TextAlign::TOP_LEFT, "%s", source_line.c_str());
+        }
       }
 
 output:
