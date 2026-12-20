@@ -49,13 +49,20 @@ prometheus.scrape "alloy" {
 	forward_to      = [prometheus.relabel.site.receiver]
 }
 
-// `site` and `tier` as series labels, so one Grafana can filter by them.
+// `site`, `node` and `tier` as series labels, so one Grafana can filter by them. `node`
+// matches the homelab's label of the same name (the machine the series came from); a
+// Home Assistant site is one machine.
 prometheus.relabel "site" {
 	forward_to = [prometheus.relabel.google.receiver]
 
 	rule {
 		target_label = "site"
 		replacement  = "woodlands"
+	}
+
+	rule {
+		target_label = "node"
+		replacement  = "ha-woodlands"
 	}
 
 	rule {
