@@ -1,0 +1,87 @@
+# yaml-language-server: $schema=https://agentgateway.dev/schema/config
+#
+# agentgateway routes, loaded by the agentgateway add-on (conallob/hassio-addons,
+# agentgateway/) through its `extra_config_path` option. See README.md.
+#
+# One listener on :3000, two sections of routes, told apart by URI:
+#   1. MCP servers   /omnifocus, /obsidian, ...  (one route per MCP server)
+#   2. Local inference   /inference/v1/...       (OpenAI-compatible, Ollama today)
+binds:
+- port: 3000
+  listeners:
+  - routes:
+
+    # ======================================================================
+    # 1. MCP servers
+    #
+    # One route per server, named after its URI. Targets are other add-ons,
+    # reached on their add-on hostname (<repo hash>-<slug>, underscores as
+    # hyphens) and the port they listen on. Each backend's own credential is
+    # injected here from /data/secrets/<name> (the add-on's `secrets` option),
+    # so callers never hold it.
+    #
+    # To add a server: copy a route, change the URI, host/port/path and
+    # secret name, and add the secret to the add-on's `secrets` option.
+    # ======================================================================
+
+    - name: omnifocus
+      matches:
+      - path:
+          pathPrefix: /omnifocus
+      backends:
+      - mcp:
+          targets:
+          - name: omnifocus
+            mcp:
+              host: 4f8920b1-omnifocus-sync-mcp
+              port: 8642
+              path: /mcp
+            policies:
+              backendAuth:
+                key:
+                  file: /data/secrets/omnifocus_bearer_token
+
+    - name: obsidian
+      matches:
+      - path:
+          pathPrefix: /obsidian
+      backends:
+      - mcp:
+          targets:
+          - name: obsidian
+            mcp:
+              host: 4f8920b1-obsidian-headless
+              port: 8420
+              path: /
+            policies:
+              backendAuth:
+                key:
+                  file: /data/secrets/obsidian_mcp_auth_token
+
+    # ======================================================================
+    # 2. Local inference
+    #
+    # OpenAI-compatible API, so clients use base URL <gateway>/inference/v1.
+    # Ollama serves /v1/chat/completions, /v1/embeddings and /v1/models
+    # natively. The model is whatever the client asks for (no `model`
+    # override), so any model pulled into Ollama works.
+    #
+    # Evolving into the homelab k8s agent substrate: change `hostOverride`
+    # to the substrate's in-cluster or Gateway hostname:port. Clients and the
+    # /inference/ URI don't change.
+    # ======================================================================
+
+    - name: inference
+      matches:
+      - path:
+          pathPrefix: /inference/
+      policies:
+        urlRewrite:
+          path:
+            prefix: /
+      backends:
+      - ai:
+          name: ollama
+          provider:
+            openAI: {}
+          hostOverride: inference.int.taku.ie:11434

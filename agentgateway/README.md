@@ -1,0 +1,48 @@
+# agentgateway add-on (MCP gateway and local inference)
+
+Config: `config.yaml`, loaded by the agentgateway add-on (`conallob/hassio-addons`, `agentgateway/`) through its `extra_config_path`. One listener on `:3000`, two sections of routes told apart by URI:
+
+| URI | Goes to | Section |
+| --- | --- | --- |
+| `/omnifocus` | `omnifocus-sync-mcp` add-on, `:8642/mcp` | MCP servers |
+| `/obsidian` | `obsidian_headless` add-on, `:8420/` | MCP servers |
+| `/inference/v1/...` | Ollama at `inference.int.taku.ie:11434` (OpenAI-compatible) | Local inference |
+
+Clients use the inference route as an OpenAI base URL: `https://<gateway>/inference/v1`. The gateway strips `/inference`, so Ollama sees `/v1/chat/completions`. Moving to the homelab k8s agent substrate later is a one-line change: `hostOverride` on the `ollama` backend.
+
+## Add-on options
+
+The add-on refuses an empty `agentgateway_config`, and appends the `extra_config_path` file to it without merging, so the two must not share a top-level key (`config`, `binds`, ...). Keep the option minimal and let this file own `binds`:
+
+```yaml
+agentgateway_config: |
+  config: {}
+extra_config_path: agentgateway/config.yaml
+secrets:
+  - name: omnifocus_bearer_token   # = the OmniFocus add-on's bearer_token
+    value: "..."
+  - name: obsidian_mcp_auth_token  # = the Obsidian add-on's mcp_auth_token
+    value: "..."
+cloudflare_access_team_hostname: <team>.cloudflareaccess.com
+cloudflare_access_aud: <AUD tag>
+```
+
+Set the two `cloudflare_access_*` options (see the add-on's DOCS.md): without them the gateway serves every tool and the inference route to anyone who can reach port 3000. They add a top-level `policies:` key, so don't define one in `config.yaml`.
+
+The add-on only reads files at start: restart it after a `git pull`, or after changing a secret's name.
+
+## Adding an MCP server
+
+Copy a route in section 1 of `config.yaml`: new URI, the add-on's hostname (`<repo hash>-<slug>`, underscores as hyphens, on its **Info** page), its port and MCP path, and a `backendAuth` secret name that you also add to `secrets`. `myfitnesspal-mcp` isn't wired in: it authenticates with OAuth rather than a static bearer token, so decide how the gateway should present itself before adding it.
+
+## Things to check after the first start
+
+- The add-on log should say `agentgateway_config is valid`, then start the gateway.
+- Obsidian rejects requests whose `Host` header isn't in `mcp_allowed_hosts` (`Invalid Host header`, HTTP 421). If `/obsidian` returns that, add `4f8920b1-obsidian-headless:8420` to that add-on's `mcp_allowed_hosts`.
+- Test the inference route from inside the network:
+
+  ```bash
+  curl -s http://<ha-host>:3000/inference/v1/models   # only if port 3000 is published
+  ```
+
+The add-on's hostnames come from the live system (`hassio__get_apps`); if an add-on is reinstalled from a different repository, its hash prefix changes and the `host:` entries need updating.
