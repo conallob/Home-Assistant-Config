@@ -74,7 +74,8 @@ transforms:
         "unknown"
       }
 
-  # What is not worth storing, dropped here so neither sink pays for it:
+  # What is not worth storing, dropped here so neither sink pays for it (the
+  # hostapd client lines are thinned further below, in hostapd_route):
   # * debug-level remote syslog (the access points emit a stream of radio and
   #   retry counters at debug);
   # * the gateway's DNS ad-block log (coredns), one event per blocked query,
@@ -86,7 +87,7 @@ transforms:
   #   the house, minute by minute, for no use, and every roam is an event to pay for.
   #   Matched on the text, so it holds whether or not the syslog parser split the
   #   program name off the message.
-  logs_filtered:
+  logs_prefiltered:
     type: filter
     inputs: [logs_labels]
     condition: |
@@ -94,6 +95,69 @@ transforms:
       sev = string(.severity) ?? ""
       roam = contains(msg, "UBNT_ROAM")
       !(.log_source == "remote_syslog" && (sev == "debug" || starts_with(msg, "coredns[") || roam))
+
+  # Wi-Fi client chatter from hostapd, which names a client's MAC address in
+  # every line. Kept: every line that is not on the list below, so failures (a
+  # station that never gets an association response, a handshake that times out,
+  # an unusual deauthentication reason) still arrive, and the FIRST successful
+  # association from each MAC, so a device new to the network is still on record.
+  # Dropped: the routine lifecycle of a client that is already known
+  # (authenticated, repeat associations, disassociated, deauthenticated for a
+  # normal reason, key handshakes completed, RADIUS accounting started), which is
+  # most of the remaining volume and a minute-by-minute record of who is home.
+  # Only lines with the exact hostapd wording below are dropped: anything else,
+  # including wording this does not know, is kept.
+  hostapd_classify:
+    type: remap
+    inputs: [logs_prefiltered]
+    source: |
+      if .log_source == "remote_syslog" {
+        msg = string(.message) ?? ""
+        m = parse_regex(msg, r'(?i)\bSTA (?P<mac>[0-9a-f]{2}(?::[0-9a-f]{2}){5}) (?P<what>.*)$') ?? {}
+        if exists(m.mac) {
+          what = string(m.what) ?? ""
+          if match(what, r'(?i)^IEEE 802\.11: associated( \(aid \d+\))?\s*$') {
+            .hostapd_class = "assoc_ok"
+            .hostapd_sta = downcase(string(m.mac) ?? "")
+          } else if match(what, r'(?i)^(IEEE 802\.11: (authenticated|disassociated.*|deauthenticated due to (inactivity|local deauth request|sta has left).*)|WPA: (pairwise|group) key handshake completed.*|RADIUS: starting accounting session.*)\s*$') {
+            .hostapd_class = "routine"
+          }
+        }
+      }
+
+  hostapd_route:
+    type: route
+    inputs: [hostapd_classify]
+    route:
+      assoc_ok: '.hostapd_class == "assoc_ok"'
+
+  hostapd_routine_dropped:
+    type: filter
+    inputs: [hostapd_route._unmatched]
+    condition: '.hostapd_class != "routine"'
+
+  # First successful association per MAC address, on any access point. The
+  # memory of which MACs have been seen is in RAM only: it is empty after every
+  # add-on restart, so each client already on the network is logged once again
+  # the next time it associates, and a client not seen among the last 10000 MACs
+  # counts as new again. "Previously unknown" therefore means "unknown since
+  # Vector last started".
+  hostapd_first_assoc:
+    type: dedupe
+    inputs: [hostapd_route.assoc_ok]
+    fields:
+      match: [hostapd_sta]
+    cache:
+      num_events: 10000
+
+  # Joins the events that were not dropped with the first associations, and removes
+  # the two helper fields, so a kept event is the same as it was before this stage.
+  logs_filtered:
+    type: remap
+    inputs: [hostapd_routine_dropped, hostapd_first_assoc]
+    source: |
+      del(.hostapd_class)
+      del(.hostapd_sta)
 
 # There is deliberately no console sink: it echoed every event, remote syslog
 # included, into this add-on's log, which Home Assistant keeps and shows.
@@ -143,7 +207,7 @@ sinks:
 tests:
   - name: roaming between access points is dropped, with the program name in the message
     inputs:
-      - insert_at: logs_filtered
+      - insert_at: logs_prefiltered
         type: log
         log_fields:
           log_source: remote_syslog
@@ -153,7 +217,7 @@ tests:
 
   - name: roaming between access points is dropped, with the program name already split off
     inputs:
-      - insert_at: logs_filtered
+      - insert_at: logs_prefiltered
         type: log
         log_fields:
           log_source: remote_syslog
@@ -164,7 +228,7 @@ tests:
 
   - name: other hostapd lines are kept
     inputs:
-      - insert_at: logs_filtered
+      - insert_at: logs_prefiltered
         type: log
         log_fields:
           log_source: remote_syslog
@@ -178,7 +242,7 @@ tests:
 
   - name: the Home Assistant log is never filtered on the roaming text
     inputs:
-      - insert_at: logs_filtered
+      - insert_at: logs_prefiltered
         type: log
         log_fields:
           log_source: home_assistant_core
@@ -191,16 +255,183 @@ tests:
 
   - name: the existing filters still drop debug syslog and coredns
     inputs:
-      - insert_at: logs_filtered
+      - insert_at: logs_prefiltered
         type: log
         log_fields:
           log_source: remote_syslog
           severity: debug
           message: "hostapd[1]: radio counters"
-      - insert_at: logs_filtered
+      - insert_at: logs_prefiltered
         type: log
         log_fields:
           log_source: remote_syslog
           severity: info
           message: "coredns[1]: [INFO] blocked example.com"
     no_outputs_from: [logs_filtered]
+
+  # Wi-Fi client chatter (hostapd). One input per test: with several, a test passes
+  # when any one output matches, which cannot show that another was dropped.
+
+  - name: hostapd - the first association from a client is kept, without the helper fields
+    inputs:
+      - insert_at: logs_prefiltered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: info
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 IEEE 802.11: associated (aid 3)"
+    outputs:
+      - extract_from: logs_filtered
+        conditions:
+          - type: vrl
+            source: 'contains(string!(.message), "associated (aid 3)") && !exists(.hostapd_class) && !exists(.hostapd_sta)'
+
+  - name: hostapd - authenticated is dropped
+    inputs:
+      - insert_at: logs_prefiltered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: info
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 IEEE 802.11: authenticated"
+    no_outputs_from: [logs_filtered]
+
+  - name: hostapd - disassociated is dropped
+    inputs:
+      - insert_at: logs_prefiltered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: info
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 IEEE 802.11: disassociated"
+    no_outputs_from: [logs_filtered]
+
+  - name: hostapd - disassociated for inactivity is dropped
+    inputs:
+      - insert_at: logs_prefiltered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: info
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 IEEE 802.11: disassociated due to inactivity"
+    no_outputs_from: [logs_filtered]
+
+  - name: hostapd - deauthenticated on request is dropped
+    inputs:
+      - insert_at: logs_prefiltered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: info
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 IEEE 802.11: deauthenticated due to local deauth request"
+    no_outputs_from: [logs_filtered]
+
+  - name: hostapd - deauthenticated for inactivity is dropped
+    inputs:
+      - insert_at: logs_prefiltered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: info
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 IEEE 802.11: deauthenticated due to inactivity (timer DEAUTH/REMOVE)"
+    no_outputs_from: [logs_filtered]
+
+  - name: hostapd - pairwise handshake completed is dropped
+    inputs:
+      - insert_at: logs_prefiltered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: info
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 WPA: pairwise key handshake completed (RSN)"
+    no_outputs_from: [logs_filtered]
+
+  - name: hostapd - group handshake completed is dropped
+    inputs:
+      - insert_at: logs_prefiltered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: info
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 WPA: group key handshake completed (RSN)"
+    no_outputs_from: [logs_filtered]
+
+  - name: hostapd - RADIUS accounting started is dropped
+    inputs:
+      - insert_at: logs_prefiltered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: info
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 RADIUS: starting accounting session 6B2E0A1C-00000001"
+    no_outputs_from: [logs_filtered]
+
+  - name: hostapd - an association response nobody acknowledged is kept
+    inputs:
+      - insert_at: logs_prefiltered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: warning
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 IEEE 802.11: did not acknowledge association response"
+    outputs:
+      - extract_from: logs_filtered
+        conditions:
+          - type: vrl
+            source: 'contains(string!(.message), "STA 02:00:00:00:00:01") && !exists(.hostapd_class) && !exists(.hostapd_sta)'
+
+  - name: hostapd - a denied association is kept
+    inputs:
+      - insert_at: logs_prefiltered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: warning
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 IEEE 802.11: denied association (status 17)"
+    outputs:
+      - extract_from: logs_filtered
+        conditions:
+          - type: vrl
+            source: 'contains(string!(.message), "STA 02:00:00:00:00:01") && !exists(.hostapd_class) && !exists(.hostapd_sta)'
+
+  - name: hostapd - an EAPOL-Key timeout is kept
+    inputs:
+      - insert_at: logs_prefiltered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: warning
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 WPA: EAPOL-Key timeout"
+    outputs:
+      - extract_from: logs_filtered
+        conditions:
+          - type: vrl
+            source: 'contains(string!(.message), "STA 02:00:00:00:00:01") && !exists(.hostapd_class) && !exists(.hostapd_sta)'
+
+  - name: hostapd - a deauthentication for a handshake timeout is kept
+    inputs:
+      - insert_at: logs_prefiltered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: warning
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 IEEE 802.11: deauthenticated due to 4-way handshake timeout"
+    outputs:
+      - extract_from: logs_filtered
+        conditions:
+          - type: vrl
+            source: 'contains(string!(.message), "STA 02:00:00:00:00:01") && !exists(.hostapd_class) && !exists(.hostapd_sta)'
+
+  - name: hostapd - a line with wording this does not know is kept
+    inputs:
+      - insert_at: logs_prefiltered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: warning
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 IEEE 802.11: something new in a future hostapd"
+    outputs:
+      - extract_from: logs_filtered
+        conditions:
+          - type: vrl
+            source: 'contains(string!(.message), "STA 02:00:00:00:00:01") && !exists(.hostapd_class) && !exists(.hostapd_sta)'
