@@ -80,8 +80,8 @@ transforms:
   # * the gateway's DNS ad-block log (coredns), one event per blocked query,
   #   carrying each client's IP and MAC address and the domain it asked for.
   # * Wi-Fi roaming between access points (hostapd "UBNT_ROAM" lines, e.g.
-  #   "hostapd[5468]: wifi2ap5: STA a8:03:2a:c4:0e:70 WPA: UBNT_ROAM received: STA
-  #   roamed to peer AP 84:78:48:36:d5:9f"). Each one names a client's MAC address
+  #   "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 WPA: UBNT_ROAM received: STA
+  #   roamed to peer AP 02:00:00:00:00:02"). Each one names a client's MAC address
   #   and the AP it moved to, so the logs would record where a person's phone is in
   #   the house, minute by minute, for no use, and every roam is an event to pay for.
   #   Matched on the text, so it holds whether or not the syslog parser split the
@@ -148,7 +148,7 @@ tests:
         log_fields:
           log_source: remote_syslog
           severity: info
-          message: "hostapd[5468]: wifi2ap5: STA a8:03:2a:c4:0e:70 WPA: UBNT_ROAM received: STA roamed to peer AP 84:78:48:36:d5:9f"
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 WPA: UBNT_ROAM received: STA roamed to peer AP 02:00:00:00:00:02"
     no_outputs_from: [logs_filtered]
 
   - name: roaming between access points is dropped, with the program name already split off
@@ -159,7 +159,7 @@ tests:
           log_source: remote_syslog
           severity: notice
           appname: hostapd
-          message: "wifi2ap5: STA a8:03:2a:c4:0e:70 WPA: UBNT_ROAM received: STA roamed to peer AP 84:78:48:36:d5:9f"
+          message: "wifi2ap5: STA 02:00:00:00:00:01 WPA: UBNT_ROAM received: STA roamed to peer AP 02:00:00:00:00:02"
     no_outputs_from: [logs_filtered]
 
   - name: other hostapd lines are kept
