@@ -79,13 +79,21 @@ transforms:
   #   retry counters at debug);
   # * the gateway's DNS ad-block log (coredns), one event per blocked query,
   #   carrying each client's IP and MAC address and the domain it asked for.
+  # * Wi-Fi roaming between access points (hostapd "UBNT_ROAM" lines, e.g.
+  #   "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 WPA: UBNT_ROAM received: STA
+  #   roamed to peer AP 02:00:00:00:00:02"). Each one names a client's MAC address
+  #   and the AP it moved to, so the logs would record where a person's phone is in
+  #   the house, minute by minute, for no use, and every roam is an event to pay for.
+  #   Matched on the text, so it holds whether or not the syslog parser split the
+  #   program name off the message.
   logs_filtered:
     type: filter
     inputs: [logs_labels]
     condition: |
       msg = string(.message) ?? ""
       sev = string(.severity) ?? ""
-      !(.log_source == "remote_syslog" && (sev == "debug" || starts_with(msg, "coredns[")))
+      roam = contains(msg, "UBNT_ROAM")
+      !(.log_source == "remote_syslog" && (sev == "debug" || starts_with(msg, "coredns[") || roam))
 
 # There is deliberately no console sink: it echoed every event, remote syslog
 # included, into this add-on's log, which Home Assistant keeps and shows.
@@ -130,3 +138,69 @@ sinks:
       type: disk
       max_size: 335544320   # 320 MiB; Vector rejects anything under 268435488 bytes (256 MiB + 32)
       when_full: block
+
+# Run with `vector test vector/vector.yaml`. Vector ignores this section when it runs.
+tests:
+  - name: roaming between access points is dropped, with the program name in the message
+    inputs:
+      - insert_at: logs_filtered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: info
+          message: "hostapd[5468]: wifi2ap5: STA 02:00:00:00:00:01 WPA: UBNT_ROAM received: STA roamed to peer AP 02:00:00:00:00:02"
+    no_outputs_from: [logs_filtered]
+
+  - name: roaming between access points is dropped, with the program name already split off
+    inputs:
+      - insert_at: logs_filtered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: notice
+          appname: hostapd
+          message: "wifi2ap5: STA 02:00:00:00:00:01 WPA: UBNT_ROAM received: STA roamed to peer AP 02:00:00:00:00:02"
+    no_outputs_from: [logs_filtered]
+
+  - name: other hostapd lines are kept
+    inputs:
+      - insert_at: logs_filtered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: warning
+          message: "hostapd[5468]: wifi2ap5: Could not set channel for kernel driver"
+    outputs:
+      - extract_from: logs_filtered
+        conditions:
+          - type: vrl
+            source: 'contains(string!(.message), "Could not set channel")'
+
+  - name: the Home Assistant log is never filtered on the roaming text
+    inputs:
+      - insert_at: logs_filtered
+        type: log
+        log_fields:
+          log_source: home_assistant_core
+          message: "2026-12-23 10:00:00 INFO (MainThread) [homeassistant] mentions UBNT_ROAM"
+    outputs:
+      - extract_from: logs_filtered
+        conditions:
+          - type: vrl
+            source: 'exists(.message)'
+
+  - name: the existing filters still drop debug syslog and coredns
+    inputs:
+      - insert_at: logs_filtered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: debug
+          message: "hostapd[1]: radio counters"
+      - insert_at: logs_filtered
+        type: log
+        log_fields:
+          log_source: remote_syslog
+          severity: info
+          message: "coredns[1]: [INFO] blocked example.com"
+    no_outputs_from: [logs_filtered]
