@@ -1,0 +1,78 @@
+name: agentgateway Configuration Check
+
+# `agentgateway --validate-only` on agentgateway/config.yaml, with the add-on's
+# own agentgateway version. The add-on appends that file (its `extra_config_path`)
+# to the minimal `agentgateway_config` option and refuses to start if the result
+# is invalid, so a bad route used to surface only in the add-on log after merge.
+# This builds the same merged file and validates it.
+#
+# The add-on writes each `secrets` entry to /data/secrets/<name> before it
+# validates, and the gateway reads those files while validating. They are not in
+# git, so this creates an empty-ish stand-in for every /data/secrets/ path the
+# config references. It checks the config, not the backends: nothing is contacted.
+#
+# Keep AGENTGATEWAY_VERSION equal to `version` of the agentgateway add-on in
+# conallob/hassio-addons (agentgateway/config.yaml).
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'agentgateway/**'
+      - '.github/workflows/agentgateway-config-check.yaml'
+
+env:
+  AGENTGATEWAY_VERSION: "1.8.1"
+
+jobs:
+  validate:
+    name: agentgateway Configuration Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install agentgateway
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/agentgateway" \
+            "https://github.com/agentgateway/agentgateway/releases/download/v${AGENTGATEWAY_VERSION}/agentgateway-linux-amd64"
+          chmod +x "$RUNNER_TEMP/agentgateway"
+          "$RUNNER_TEMP/agentgateway" -V
+
+      # Same merge as the add-on's init script: the option's text first, then the
+      # extra file. `config: {}` is the whole option (see agentgateway/README.md),
+      # and the two must not share a top-level key.
+      - name: Build the merged config
+        run: |
+          set -euo pipefail
+          printf 'config: {}\n\n' > "$RUNNER_TEMP/merged.yaml"
+          cat agentgateway/config.yaml >> "$RUNNER_TEMP/merged.yaml"
+          dup=$(comm -12 \
+            <(printf 'config:\n') \
+            <(grep -oE '^[A-Za-z_][A-Za-z0-9_-]*:' agentgateway/config.yaml | sort -u))
+          if [ -n "$dup" ]; then
+            echo "::error file=agentgateway/config.yaml::redefines a top-level key the add-on's agentgateway_config already holds: $dup"
+            exit 1
+          fi
+
+      - name: Create stand-ins for the secret files the config references
+        run: |
+          set -euo pipefail
+          sudo mkdir -p /data/secrets
+          grep -ohE '/data/secrets/[A-Za-z0-9][A-Za-z0-9_.-]*' agentgateway/config.yaml | sort -u |
+            while read -r f; do
+              echo "stand-in: $f"
+              echo -n placeholder | sudo tee "$f" > /dev/null
+            done
+
+      # IPV6_ENABLED=false as in the add-on (runners have no IPv6 either), and a
+      # throwaway SESSION_KEY so the gateway doesn't try to write one into the
+      # config file.
+      - name: Validate
+        env:
+          IPV6_ENABLED: "false"
+        run: |
+          SESSION_KEY=$(openssl rand -hex 32) \
+            "$RUNNER_TEMP/agentgateway" --file "$RUNNER_TEMP/merged.yaml" --validate-only
