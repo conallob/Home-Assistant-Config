@@ -86,3 +86,13 @@ binds:
           provider:
             openAI: {}
           hostOverride: inference.int.taku.ie:11434
+          policies:
+            ai:
+              # By default every request on an `ai` backend is parsed as an LLM request, so a
+              # GET /v1/models (no body) fails with "failed to parse Completions request".
+              # Route types are picked by path suffix: parse and translate chat and embeddings,
+              # send everything else (/v1/models, /api/tags, ...) to Ollama as it is.
+              routes:
+                /v1/chat/completions: completions
+                /v1/embeddings: embeddings
+                "*": passthrough

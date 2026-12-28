@@ -10,7 +10,7 @@ Config: `config.yaml`, loaded by the agentgateway add-on (`conallob/hassio-addon
 
 Every route is bound to two hostnames: `agentgateway.conall.dev` (the public name, served through Cloudflare Access and the `homeassistant-taku` tunnel, defined in `conallob/infrastructure-as-code`) and `4f8920b1-agentgateway` (the add-on's own name, for other add-ons on the Supervisor network). Any other `Host` gets a 404, so reaching port 3000 by IP or `homeassistant.local` doesn't work. To serve another name, add it to the `hostnames` list on the first route; the others share it.
 
-Clients use the inference route as an OpenAI base URL: `https://<gateway>/inference/v1`. The gateway strips `/inference`, so Ollama sees `/v1/chat/completions`. Moving to the homelab k8s agent substrate later is a one-line change: `hostOverride` on the `ollama` backend.
+Clients use the inference route as an OpenAI base URL: `https://<gateway>/inference/v1`. The gateway strips `/inference`, so Ollama sees `/v1/chat/completions`. Chat completions and embeddings are parsed and translated by the gateway; every other path (`/v1/models`, ...) is passed to Ollama unchanged. That's the `policies.ai.routes` map on the backend: without it the gateway parses every request as an LLM request, and a body-less `GET /v1/models` fails with `failed to parse Completions request: EOF while parsing a value`. Moving to the homelab k8s agent substrate later is a one-line change: `hostOverride` on the `ollama` backend.
 
 ## Add-on options
 
