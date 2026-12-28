@@ -16,12 +16,14 @@ binds:
     #
     # One route per server, named after its URI. Targets are other add-ons,
     # reached on their add-on hostname (<repo hash>-<slug>, underscores as
-    # hyphens) and the port they listen on. Each backend's own credential is
-    # injected here from /data/secrets/<name> (the add-on's `secrets` option),
-    # so callers never hold it.
+    # hyphens) and the port they listen on. No backend credentials are injected:
+    # callers authenticate once, with OAuth2 through Cloudflare Access (the add-on's
+    # cloudflare_access_* options check the JWT on every route), and the backends
+    # run with auth off (omnifocus) or validate the same Access JWT themselves (obsidian).
     #
-    # To add a server: copy a route, change the URI, host/port/path and
-    # secret name, and add the secret to the add-on's `secrets` option.
+    # To add a server: copy a route and change the URI, host/port and path. A backend
+    # that needs its own credential takes a `policies.backendAuth.key.file:
+    # /data/secrets/<name>` on its target, with <name> added to the add-on's `secrets` option.
     # ======================================================================
 
     - name: omnifocus
@@ -41,10 +43,6 @@ binds:
               host: 4f8920b1-omnifocus-sync-mcp
               port: 8642
               path: /mcp
-            policies:
-              backendAuth:
-                key:
-                  file: /data/secrets/omnifocus_bearer_token
 
     - name: obsidian
       hostnames: *hostnames
@@ -59,10 +57,6 @@ binds:
               host: 4f8920b1-obsidian-headless
               port: 8420
               path: /
-            policies:
-              backendAuth:
-                key:
-                  file: /data/secrets/obsidian_mcp_auth_token
 
     # ======================================================================
     # 2. Local inference

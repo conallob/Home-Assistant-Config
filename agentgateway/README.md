@@ -20,22 +20,19 @@ The add-on refuses an empty `agentgateway_config`, and appends the `extra_config
 agentgateway_config: |
   config: {}
 extra_config_path: agentgateway/config.yaml
-secrets:
-  - name: omnifocus_bearer_token   # = the OmniFocus add-on's bearer_token
-    value: "..."
-  - name: obsidian_mcp_auth_token  # = the Obsidian add-on's mcp_auth_token
-    value: "..."
 cloudflare_access_team_hostname: <team>.cloudflareaccess.com
 cloudflare_access_aud: <AUD tag>
 ```
 
 Set the two `cloudflare_access_*` options (see the add-on's DOCS.md): without them the gateway serves every tool and the inference route to anyone who can reach port 3000. They add a top-level `policies:` key, so don't define one in `config.yaml`.
 
-The add-on only reads files at start: restart it after a `git pull`, or after changing a secret's name.
+The gateway injects no backend credentials, so the add-on's `secrets` option stays empty: callers authenticate once, with OAuth2 through Cloudflare Access. That needs the backends to accept it: the OmniFocus add-on runs with `auth_mode: none`, and the Obsidian add-on with `tunnel_mode: cloudflare`, a blank `mcp_auth_token` and the same `cloudflare_access_*` options, so it validates the Access JWT itself. Don't create files in `/data/secrets` by hand: the add-on deletes everything there at each start.
+
+The add-on only reads files at start: restart it after a `git pull`.
 
 ## Adding an MCP server
 
-Copy a route in section 1 of `config.yaml`: new URI, the add-on's hostname (`<repo hash>-<slug>`, underscores as hyphens, on its **Info** page), its port and MCP path, and a `backendAuth` secret name that you also add to `secrets`. `myfitnesspal-mcp` isn't wired in: it authenticates with OAuth rather than a static bearer token, so decide how the gateway should present itself before adding it.
+Copy a route in section 1 of `config.yaml`: new URI, the add-on's hostname (`<repo hash>-<slug>`, underscores as hyphens, on its **Info** page), and its port and MCP path. If that backend needs a credential of its own, add `policies.backendAuth.key.file: /data/secrets/<name>` to the target and put `<name>` in the add-on's `secrets` option. `myfitnesspal-mcp` isn't wired in: it authenticates with OAuth rather than a static bearer token, so decide how the gateway should present itself before adding it.
 
 ## Things to check after the first start
 

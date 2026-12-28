@@ -8,8 +8,8 @@ name: agentgateway Configuration Check
 #
 # The add-on writes each `secrets` entry to /data/secrets/<name> before it
 # validates, and the gateway reads those files while validating. They are not in
-# git, so this creates an empty-ish stand-in for every /data/secrets/ path the
-# config references. It checks the config, not the backends: nothing is contacted.
+# git, so this creates a stand-in for every /data/secrets/ path the config
+# references (none today: the backends take no credential from the gateway). It checks the config, not the backends: nothing is contacted.
 #
 # Keep AGENTGATEWAY_VERSION equal to `version` of the agentgateway add-on in
 # conallob/hassio-addons (agentgateway/config.yaml).
@@ -61,7 +61,8 @@ jobs:
         run: |
           set -euo pipefail
           sudo mkdir -p /data/secrets
-          grep -ohE '/data/secrets/[A-Za-z0-9][A-Za-z0-9_.-]*' agentgateway/config.yaml | sort -u |
+          # No match is fine (grep exits 1): a config with no backendAuth references nothing
+          { grep -ohE '/data/secrets/[A-Za-z0-9][A-Za-z0-9_.-]*' agentgateway/config.yaml || true; } | sort -u |
             while read -r f; do
               echo "stand-in: $f"
               echo -n placeholder | sudo tee "$f" > /dev/null
