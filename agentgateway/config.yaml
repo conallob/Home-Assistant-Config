@@ -6,6 +6,7 @@
 # One listener on :3000, two sections of routes, told apart by URI:
 #   1. MCP servers   /omnifocus, /obsidian, ...  (one route per MCP server)
 #   2. Local inference   /inference/v1/...       (OpenAI-compatible, Ollama today)
+# plus, after the routes, the Cloudflare Access policy that guards all of them (3).
 binds:
 - port: 3000
   listeners:
@@ -96,3 +97,39 @@ binds:
                 /v1/chat/completions: completions
                 /v1/embeddings: embeddings
                 "*": passthrough
+
+# ======================================================================
+# 3. Cloudflare Access
+#
+# Every route requires a valid Cloudflare Access JWT (the Access application
+# `home-automation-sso`, team taku-ie). This is the same policy the add-on
+# generates from its cloudflare_access_* options, with one difference:
+# `preserveToken: true`. By default the gateway deletes a validated JWT before
+# forwarding the request, and the Obsidian add-on authenticates on that very
+# header (Cf-Access-Jwt-Assertion), so it answered every request with 401.
+#
+# The add-on refuses to start when this top-level `policies:` key and its
+# cloudflare_access_* options both exist, so keep those two options empty.
+# Neither value below is a secret: the AUD tag is public, like the JWKS URL.
+# ======================================================================
+
+policies:
+- name:
+    name: cloudflare-access
+    namespace: default
+  target:
+    gateway:
+      gatewayName: default
+      gatewayNamespace: default
+  policy:
+    jwtAuth:
+      mode: strict
+      preserveToken: true
+      issuer: https://taku-ie.cloudflareaccess.com
+      audiences:
+      - 89f5b1dc4625b69b3704985572072d2ddcef754424fdc14ea551d9d392137f04
+      jwks:
+        url: https://taku-ie.cloudflareaccess.com/cdn-cgi/access/certs
+      location:
+        header:
+          name: cf-access-jwt-assertion
