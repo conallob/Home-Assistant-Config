@@ -25,6 +25,11 @@ binds:
     # ======================================================================
 
     - name: omnifocus
+      # The public name (Cloudflare Access, tunnel `homeassistant-taku`, conallob/infrastructure-as-code)
+      # and the add-on's own hostname, for callers on the Supervisor network. Any other Host is a 404
+      hostnames: &hostnames
+      - agentgateway.conall.dev
+      - 4f8920b1-agentgateway
       matches:
       - path:
           pathPrefix: /omnifocus
@@ -42,6 +47,7 @@ binds:
                   file: /data/secrets/omnifocus_bearer_token
 
     - name: obsidian
+      hostnames: *hostnames
       matches:
       - path:
           pathPrefix: /obsidian
@@ -72,6 +78,7 @@ binds:
     # ======================================================================
 
     - name: inference
+      hostnames: *hostnames
       matches:
       - path:
           pathPrefix: /inference/

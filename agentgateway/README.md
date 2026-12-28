@@ -8,6 +8,8 @@ Config: `config.yaml`, loaded by the agentgateway add-on (`conallob/hassio-addon
 | `/obsidian` | `obsidian_headless` add-on, `:8420/` | MCP servers |
 | `/inference/v1/...` | Ollama at `inference.int.taku.ie:11434` (OpenAI-compatible) | Local inference |
 
+Every route is bound to two hostnames: `agentgateway.conall.dev` (the public name, served through Cloudflare Access and the `homeassistant-taku` tunnel, defined in `conallob/infrastructure-as-code`) and `4f8920b1-agentgateway` (the add-on's own name, for other add-ons on the Supervisor network). Any other `Host` gets a 404, so reaching port 3000 by IP or `homeassistant.local` doesn't work. To serve another name, add it to the `hostnames` list on the first route; the others share it.
+
 Clients use the inference route as an OpenAI base URL: `https://<gateway>/inference/v1`. The gateway strips `/inference`, so Ollama sees `/v1/chat/completions`. Moving to the homelab k8s agent substrate later is a one-line change: `hostOverride` on the `ollama` backend.
 
 ## Add-on options
