@@ -32,6 +32,7 @@ The `configuration.yaml` file serves as the entry point and uses `!include` and 
   - `esphome/archive/` - Old/deprecated device configurations
   - `esphome/secrets.yaml` - ESPHome-specific secrets (WiFi credentials, API keys)
 - `alloy/` - Config for the Grafana Alloy add-on (metrics -> Google Telemetry API); see `alloy/README.md`. Vector (`vector/`) keeps the logs
+- `ntfy/` - Config for the ntfy add-on (push notifications, `https://ntfy.taku.ie`); see `ntfy/README.md`
 - `appdaemon/` - AppDaemon apps (currently only watchman for monitoring missing entities)
 - `blueprints/` - Automation and script blueprints from the community
 - `rest_command/` - RESTful API command definitions (e.g., Megatron Redfish commands, PVOutput uploads)
