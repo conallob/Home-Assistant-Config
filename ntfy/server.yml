@@ -1,0 +1,7 @@
+# Extra ntfy server settings, appended to the add-on's generated server.yml
+# through its `extra_config_path` option. See README.md.
+# Reference: https://docs.ntfy.sh/config/
+
+# Public traffic arrives through the Cloudflare tunnel, so take the visitor's
+# address (used for rate limiting) from the header Cloudflare sets
+proxy-forwarded-header: "CF-Connecting-IP"
